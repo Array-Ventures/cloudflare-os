@@ -169,6 +169,11 @@ function hexEncode(bytes: Uint8Array): string {
   return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Plain-text 400 for an OAuth callback the browser landed on with unusable parameters.
+function badRequest(message: string): Response {
+  return new Response(message, { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+}
+
 function generateNonce(): string {
   return hexEncode(crypto.getRandomValues(new Uint8Array(NONCE_BYTES)));
 }
@@ -304,9 +309,6 @@ export default {
           headers: { "Content-Type": "text/plain; charset=utf-8" },
         });
       }
-
-      const badRequest = (message: string) =>
-        new Response(message, { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 
       const state = url.searchParams.get("state");
       if (!state) return badRequest("Error: no 'state' provided");

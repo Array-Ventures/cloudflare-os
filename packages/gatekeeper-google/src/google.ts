@@ -2229,7 +2229,7 @@ export class GoogleDocGatekeeperImpl
       return;
     }
 
-    let firstPending = pending.find(({action}) => !action.invalidatedReason);
+    let firstPending = pending.find(({action: candidate}) => !candidate.invalidatedReason);
     if (firstPending?.id !== actionId) {
       throw new Error(
         `Google Doc edits must be approved in order. Approve earlier edit ` +

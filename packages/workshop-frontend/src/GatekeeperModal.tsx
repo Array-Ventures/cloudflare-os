@@ -387,9 +387,9 @@ export default function GatekeeperModal({
       toasts.add({ title: "Couldn't load AI models", variant: 'error' })
     })
 
-    authenticatedApi.listGatekeeperVendors().then(vendors => {
+    authenticatedApi.listGatekeeperVendors().then(loaded => {
       if (cancelled) return
-      setVendors(vendors)
+      setVendors(loaded)
     }).catch(err => {
       if (cancelled) return
       console.error('Failed to load connection vendors:', err)

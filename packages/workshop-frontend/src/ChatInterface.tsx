@@ -1785,6 +1785,11 @@ const ToolGroupRow = memo(function ToolGroupRow({
   );
 });
 
+// Whether a drag carries files, as opposed to text or an in-page element.
+const hasDraggedFiles = (event: ReactDragEvent): boolean => {
+  return Array.from(event.dataTransfer.types).includes("Files");
+};
+
 export const ChatInput = ({
   createCapsuleGatekeeper,
   getOverseer,
@@ -2287,17 +2292,13 @@ export const ChatInput = ({
   };
 
   const removeAttachment = (id: string) => {
-    const attachment = pendingAttachmentsRef.current.find((attachment) => attachment.id === id);
+    const attachment = pendingAttachmentsRef.current.find((candidate) => candidate.id === id);
     if (attachment) {
       if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
       if (attachment.ref) deleteStagedAttachment(attachment.ref);
     }
-    pendingAttachmentsRef.current = pendingAttachmentsRef.current.filter((attachment) => attachment.id !== id);
-    setPendingAttachments((prev) => prev.filter((attachment) => attachment.id !== id));
-  };
-
-  const hasDraggedFiles = (event: ReactDragEvent): boolean => {
-    return Array.from(event.dataTransfer.types).includes("Files");
+    pendingAttachmentsRef.current = pendingAttachmentsRef.current.filter((candidate) => candidate.id !== id);
+    setPendingAttachments((prev) => prev.filter((candidate) => candidate.id !== id));
   };
 
   const handleAttachmentDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
@@ -7668,14 +7669,14 @@ function ChatInterface({
                       // Only while awaiting the agent's first output this turn; otherwise it
                       // flashes again in the gap after the last message finalizes but before
                       // isAgentActive clears.
-                      const lastMessage =
+                      const newestMessage =
                         currentMessages.length > 0
                           ? currentMessages[currentMessages.length - 1]
                           : null;
                       const awaitingFirstResponse =
-                        !lastMessage ||
-                        lastMessage.author.type === "user" ||
-                        lastMessage.author.type === "gadget";
+                        !newestMessage ||
+                        newestMessage.author.type === "user" ||
+                        newestMessage.author.type === "gadget";
                       const showThinking =
                         !isCompacting &&
                         awaitingFirstResponse &&

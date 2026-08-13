@@ -225,12 +225,12 @@ export async function revokeGoogleToken(
     // Read response body to be polite, but we don't really need it.
     await response.text();
   } else if (isJson) {
-    let body = await response.json<{error: string}>();
-    if (response.status === 400 && body.error === "invalid_token") {
+    let errorBody = await response.json<{error: string}>();
+    if (response.status === 400 && errorBody.error === "invalid_token") {
       // Token may have been revoked previously, or may have never been valid. We don't really
       // know. But for the sake of idempotency, treat this as success.
     } else {
-      throw new Error(`Failed to revoke token: ${body.error}`);
+      throw new Error(`Failed to revoke token: ${errorBody.error}`);
     }
   } else {
     throw new Error(`Failed to revoke token: ${response.status} ${response.statusText}`);
@@ -525,7 +525,7 @@ async function readErrorText(response: Response, maxBytes = 4096): Promise<strin
 export class GmailApi {
   private selfEmail: string;
 
-  constructor(selfEmail: string, private getAccessToken: AccessTokenProvider) {
+  constructor(selfEmail: string, private accessTokenProvider: AccessTokenProvider) {
     this.selfEmail = selfEmail;
   }
 
@@ -533,7 +533,7 @@ export class GmailApi {
   // once on a 401 with a force-refreshed token, and retries transient failures (429 / 5xx) with
   // backoff on GETs only. Callers must not set the Authorization header themselves.
   private authedFetch(url: string, init?: RequestInit): Promise<Response> {
-    return fetchWithAuthRetry(url, init ?? {}, this.getAccessToken);
+    return fetchWithAuthRetry(url, init ?? {}, this.accessTokenProvider);
   }
 
   // ─────────────────────────────────────────────────────────────────

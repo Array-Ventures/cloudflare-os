@@ -46,6 +46,14 @@ function getInitialDiffLayoutPreference(): DiffLayoutPreference {
  *    view zones (red deletion blocks above modified lines).
  */
 
+const layoutButtonClass = (active: boolean, disabled = false) => (
+  `inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border transition-colors ${
+    active
+      ? 'border-transparent bg-transparent text-kumo-brand'
+      : 'border-transparent text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default'
+  } ${disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-kumo-subtle' : 'cursor-pointer'}`
+)
+
 export default function CodeDiffEditor({
   filename,
   originalYText,
@@ -393,13 +401,6 @@ export default function CodeDiffEditor({
     mouseWheelZoom: false,
   }), [])
 
-  const layoutButtonClass = (active: boolean, disabled = false) => (
-    `inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border transition-colors ${
-      active
-        ? 'border-transparent bg-transparent text-kumo-brand'
-        : 'border-transparent text-kumo-subtle hover:bg-kumo-tint hover:text-kumo-default'
-    } ${disabled ? 'cursor-not-allowed opacity-35 hover:bg-transparent hover:text-kumo-subtle' : 'cursor-pointer'}`
-  )
 
   if (!filename || (!originalYText && !modifiedYText)) {
     return (

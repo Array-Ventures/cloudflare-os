@@ -10,6 +10,8 @@ function catalogResponse(models: unknown[]): Response {
   return new Response(JSON.stringify({ models }), { status: 200 });
 }
 
+const rejects = async () => new Response("nope", { status: 400 });
+
 describe("fetchCodexModels", () => {
   it("applies effective_context_window_percent to the window", async () => {
     const fetcher = async () => catalogResponse([{
@@ -71,8 +73,7 @@ describe("fetchCodexModels", () => {
   });
 
   it("throws when the catalog request fails", async () => {
-    const fetcher = async () => new Response("nope", { status: 400 });
-    await expect(fetchCodexModels(CREDENTIAL, fetcher as unknown as typeof fetch))
+    await expect(fetchCodexModels(CREDENTIAL, rejects as unknown as typeof fetch))
         .rejects.toThrow(/catalog/i);
   });
 });

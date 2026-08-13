@@ -388,6 +388,11 @@ function pullUrl(owner: string, repo: string, id: string): string {
   return `${canonicalRepoUrl(owner, repo)}/pull/${id}`;
 }
 
+// Orders discussion entries oldest-first, the order the thread is read in.
+function byCreatedAt(a: GitHubDiscussionEntry, b: GitHubDiscussionEntry): number {
+  return a.createdAt.getTime() - b.createdAt.getTime();
+}
+
 function repoRef(owner: string, repo: string): GitHubRepoRef {
   return {
     owner,
@@ -2798,9 +2803,6 @@ export class GitHubGatekeeperImpl extends DurableObject<Env, GitHubGatekeeperImp
 
   async #getDiscussion(kind: EntityKind, logicalId: string, pageSize: number): Promise<Cursor<GitHubDiscussionEntry>> {
     const realId = logicalId.startsWith("~") ? this.#resolveProvisionalId(logicalId) : logicalId;
-    const compare = (a: GitHubDiscussionEntry, b: GitHubDiscussionEntry) =>
-      a.createdAt.getTime() - b.createdAt.getTime();
-
     // Build provisional entries from pending actions.
     const viewer = await this.#getViewerActor();
     const provisionals: GitHubDiscussionEntry[] = [];
@@ -2835,7 +2837,7 @@ export class GitHubGatekeeperImpl extends DurableObject<Env, GitHubGatekeeperImp
         });
       }
     }
-    provisionals.sort(compare);
+    provisionals.sort(byCreatedAt);
 
     // Fast path: if there is no real entity yet (pure provisional), return provisionals only.
     if (!realId) {
@@ -2856,7 +2858,7 @@ export class GitHubGatekeeperImpl extends DurableObject<Env, GitHubGatekeeperImp
         fetchPage: async (page, perPage) => await this.#getDiscussionCommentPage(realId, page, perPage),
         overlay: item => item,
         filter: () => true,
-        comparator: compare,
+        comparator: byCreatedAt,
         injectedItems: provisionals,
         pageSize,
       });
@@ -2915,7 +2917,7 @@ export class GitHubGatekeeperImpl extends DurableObject<Env, GitHubGatekeeperImp
       fetchPage,
       overlay: item => item, // No per-entry simulation overlay for discussion entries.
       filter: () => true,
-      comparator: compare,
+      comparator: byCreatedAt,
       injectedItems: provisionals,
       pageSize,
     });

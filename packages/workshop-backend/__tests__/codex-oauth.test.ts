@@ -17,6 +17,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
 }
 
+// Bare-status responders; each test names the status it is exercising.
+const notFound = async () => new Response("", { status: 404 });
+const forbidden = async () => new Response("", { status: 403 });
+const serverError = async () => new Response("boom", { status: 500 });
+
 const DEVICE = {
   deviceAuthId: "dev-1", userCode: "ABCD-1234", intervalSeconds: 5, expiresAt: 0,
 };
@@ -35,8 +40,7 @@ describe("startCodexDeviceAuth", () => {
   });
 
   it("throws a clear error when device login is disabled server-side", async () => {
-    const fetcher = async () => new Response("", { status: 404 });
-    await expect(startCodexDeviceAuth(fetcher as unknown as typeof fetch))
+    await expect(startCodexDeviceAuth(notFound as unknown as typeof fetch))
         .rejects.toThrow(/device code login is not enabled/i);
   });
 
@@ -49,8 +53,7 @@ describe("startCodexDeviceAuth", () => {
 
 describe("pollCodexDeviceAuth", () => {
   it("reports pending on 403", async () => {
-    const fetcher = async () => new Response("", { status: 403 });
-    expect(await pollCodexDeviceAuth(DEVICE, fetcher as unknown as typeof fetch))
+    expect(await pollCodexDeviceAuth(DEVICE, forbidden as unknown as typeof fetch))
         .toEqual({ status: "pending" });
   });
 
@@ -90,8 +93,7 @@ describe("pollCodexDeviceAuth", () => {
   });
 
   it("surfaces an unexpected failure rather than looping forever", async () => {
-    const fetcher = async () => new Response("boom", { status: 500 });
-    await expect(pollCodexDeviceAuth(DEVICE, fetcher as unknown as typeof fetch))
+    await expect(pollCodexDeviceAuth(DEVICE, serverError as unknown as typeof fetch))
         .rejects.toThrow(/500/);
   });
 });

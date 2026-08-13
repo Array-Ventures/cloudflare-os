@@ -186,13 +186,6 @@ describe("McpClient.listTools", () => {
 });
 
 describe("error text a server wrote", () => {
-  // Answers every request with a JSON-RPC error carrying `message`.
-  function stubError(message: string) {
-    vi.stubGlobal("fetch", async () => new Response(
-      JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message } }),
-      { status: 200, headers: { "Content-Type": "application/json" } }));
-  }
-
   it("redacts the credential this Worker just sent, if the server echoes it back", async () => {
     // A server that quotes the request's Authorization header inside an error -- carelessly or
     // deliberately -- would otherwise have this Worker copy its own bearer token into an error

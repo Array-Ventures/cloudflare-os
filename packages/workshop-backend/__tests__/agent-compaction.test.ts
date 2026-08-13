@@ -71,14 +71,14 @@ function projection(messages: AiChatMessage[]) {
 
 // Reduces a summary-prompt message to its role + flattened text, hiding the pi bookkeeping
 // fields (usage, timestamps, ...) that don't matter to these tests.
-function promptText(message: Message): {role: string, text: string} {
-  if (message.role === "assistant") {
+function promptText(prompt: Message): {role: string, text: string} {
+  if (prompt.role === "assistant") {
     return {
       role: "assistant",
-      text: message.content.map(block => block.type === "text" ? block.text : "").join(""),
+      text: prompt.content.map(block => block.type === "text" ? block.text : "").join(""),
     };
   }
-  return {role: message.role, text: `${message.content}`};
+  return {role: prompt.role, text: `${prompt.content}`};
 }
 
 const initialBindings: [string, ChatBindingEntry][] = [

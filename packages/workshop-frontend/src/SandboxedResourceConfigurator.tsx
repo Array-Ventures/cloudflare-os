@@ -215,8 +215,8 @@ export default function SandboxedResourceConfigurator({
         if (!Number.isFinite(nextHeight)) return
         const maxHeight = Math.max(MIN_CONFIGURATOR_HEIGHT, Math.min(MAX_CONFIGURATOR_HEIGHT, window.innerHeight - 120))
         setHeight(clamp(Math.ceil(nextHeight), MIN_CONFIGURATOR_HEIGHT, maxHeight))
-        const layoutHeight = Number.isFinite(nextLayoutHeight) ? nextLayoutHeight : nextHeight
-        setLayoutHeight(clamp(Math.ceil(layoutHeight), MIN_CONFIGURATOR_HEIGHT, maxHeight))
+        const resolvedLayout = Number.isFinite(nextLayoutHeight) ? nextLayoutHeight : nextHeight
+        setLayoutHeight(clamp(Math.ceil(resolvedLayout), MIN_CONFIGURATOR_HEIGHT, maxHeight))
       },
       ready => onSelectionReadyChange?.(Boolean(ready)),
       (deltaX, deltaY) => applyForwardedScroll(
@@ -270,13 +270,13 @@ export default function SandboxedResourceConfigurator({
     if (scrollFrameRef.current !== null) return
     scrollFrameRef.current = requestAnimationFrame(() => {
       scrollFrameRef.current = null
-      const deltaX = clamp(pendingScrollRef.current.x, -SCROLL_FORWARD_MAX_DELTA, SCROLL_FORWARD_MAX_DELTA)
-      const deltaY = clamp(pendingScrollRef.current.y, -SCROLL_FORWARD_MAX_DELTA, SCROLL_FORWARD_MAX_DELTA)
+      const pendingX = clamp(pendingScrollRef.current.x, -SCROLL_FORWARD_MAX_DELTA, SCROLL_FORWARD_MAX_DELTA)
+      const pendingY = clamp(pendingScrollRef.current.y, -SCROLL_FORWARD_MAX_DELTA, SCROLL_FORWARD_MAX_DELTA)
       pendingScrollRef.current = { x: 0, y: 0 }
-      if (deltaY === 0 && deltaX === 0) return
+      if (pendingY === 0 && pendingX === 0) return
       const target = findScrollAncestor()
       if (target && target.scrollHeight > target.clientHeight) {
-        target.scrollBy({ top: deltaY, left: deltaX })
+        target.scrollBy({ top: pendingY, left: pendingX })
       }
     })
   }

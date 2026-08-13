@@ -28,6 +28,11 @@ function boundary(to: number, proposedChanges?: Uint8Array): CompactionBoundary 
   return { to, summary: "Earlier work", proposedChanges };
 }
 
+// A boundary whose summary names its cut point, so several of them stay distinguishable.
+function summarizedBoundary(to: number): CompactionBoundary {
+  return { to, summary: `summary ${to}` };
+}
+
 const PRE_BOUNDARY = new Uint8Array([1, 2, 3]);
 const LOADED = new Uint8Array([4, 5, 6]);
 const OLDER = new Uint8Array([7, 8, 9]);
@@ -98,7 +103,6 @@ describe("computeMessageStates compaction seeding", () => {
 describe("announcing a compaction", () => {
   const compact = (sequence: number) => message(sequence,
     {type: "slashCommand", request: {id: {builtin: true, commandId: "compact"}, args: ""}});
-  const boundary = (to: number): CompactionBoundary => ({to, summary: `summary ${to}`});
 
   // The cut leaves a working tail, so it lands back from where the user typed. Announcing it there
   // would put the acknowledgement out of sight, so it is announced at the request instead.
@@ -107,7 +111,7 @@ describe("announcing a compaction", () => {
       message(1, {type: "message", message: "summarized"}),
       message(2, {type: "message", message: "kept"}),
       compact(3),
-    ], new Map(), [boundary(2)]);
+    ], new Map(), [summarizedBoundary(2)]);
 
     expect(entries.map(entry => entry.type)).toEqual(
       ["message", "compactionCut", "message", "compactionBoundary"]);
@@ -118,7 +122,7 @@ describe("announcing a compaction", () => {
     const entries = buildChatDisplayEntries([
       message(1, {type: "message", message: "summarized"}),
       message(2, {type: "message", message: "kept"}),
-    ], new Map(), [boundary(2)]);
+    ], new Map(), [summarizedBoundary(2)]);
 
     expect(entries.map(entry => entry.type)).toEqual(
       ["message", "compactionBoundary", "message"]);
@@ -136,7 +140,7 @@ describe("announcing a compaction", () => {
       compact(2),
       message(3, {type: "message", message: "b"}),
       compact(4),
-    ], new Map(), [boundary(1), boundary(3)]);
+    ], new Map(), [summarizedBoundary(1), summarizedBoundary(3)]);
 
     expect(entries.map(entry =>
       entry.type === "compactionBoundary" ? `announce-${entry.boundary.to}` : entry.type)).toEqual(
@@ -151,7 +155,7 @@ describe("announcing a compaction", () => {
       message(2, {type: "message", message: "kept"}),
       message(3, {type: "message", message: "kept"}),
       compact(4),
-    ], new Map(), [boundary(2)]);
+    ], new Map(), [summarizedBoundary(2)]);
 
     const announcement = entries.find(entry => entry.type === "compactionBoundary");
     expect(announcement).toMatchObject({keptRows: 2});
@@ -163,7 +167,7 @@ describe("announcing a compaction", () => {
       message(1, {type: "message", message: "a"}),
       message(3, {type: "message", message: "b"}),
       compact(4),
-    ], new Map(), [boundary(1), boundary(3)]);
+    ], new Map(), [summarizedBoundary(1), summarizedBoundary(3)]);
 
     expect(entries.map(entry =>
       entry.type === "compactionBoundary" ? `announce-${entry.boundary.to}` : entry.type)).toEqual(

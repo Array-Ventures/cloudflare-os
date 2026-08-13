@@ -299,9 +299,8 @@ export default function CommandPalette({
           { heading: 'Recent workspaces', items: refine(wsBase, 4) },
         ]
 
-    const groups = built.filter((g) => g.items.length > 0)
-    const flat = groups.flatMap((g) => g.items)
-    return { groups, flat }
+    const nonEmpty = built.filter((g) => g.items.length > 0)
+    return { groups: nonEmpty, flat: nonEmpty.flatMap((g) => g.items) }
   }, [query, gadgets, blueprints, formats, navigate, createFormat])
 
   // Keep the active index in range as the result set changes.

@@ -48,6 +48,11 @@ try {
 // fallback. (The git-based path already excludes these via .gitignore.)
 const WALK_IGNORE = new Set([".git", "node_modules", "dist", ".wrangler"]);
 
+// `git ls-files -z` output: NUL-separated paths, with a trailing NUL to discard.
+function splitNulPaths(buf) {
+  return buf.toString("utf8").split("\0").filter(Boolean);
+}
+
 function listFilesViaGit() {
   try {
     const tracked = execFileSync(
@@ -55,8 +60,7 @@ function listFilesViaGit() {
     const untracked = execFileSync(
         "git", ["ls-files", "-z", "--others", "--exclude-standard"],
         { cwd: ROOT, maxBuffer: 1024 * 1024 * 64 });
-    const split = buf => buf.toString("utf8").split("\0").filter(Boolean);
-    return [...split(tracked), ...split(untracked)];
+    return [...splitNulPaths(tracked), ...splitNulPaths(untracked)];
   } catch {
     return null;
   }

@@ -66,6 +66,15 @@ describe("validateWebFetchUrl", () => {
   // fundamentally unsound.
 });
 
+function mockResponse(body: BodyInit, contentType: string, status = 200) {
+  globalThis.fetch = vi.fn(async () =>
+    new Response(body, {
+      status,
+      headers: { "content-type": contentType },
+    }),
+  ) as unknown as typeof globalThis.fetch;
+}
+
 describe("webFetch document conversion", () => {
   let originalFetch: typeof globalThis.fetch;
 
@@ -76,15 +85,6 @@ describe("webFetch document conversion", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
   });
-
-  function mockResponse(body: BodyInit, contentType: string, status = 200) {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(body, {
-        status,
-        headers: { "content-type": contentType },
-      }),
-    ) as unknown as typeof globalThis.fetch;
-  }
 
   it("hands HTML responses to env.AI.toMarkdown", async () => {
     mockResponse("<h1>Title</h1><p>Body</p>", "text/html; charset=utf-8");

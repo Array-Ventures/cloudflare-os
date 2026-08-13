@@ -99,6 +99,11 @@ function toRows(result: unknown): SqlRow[] {
   return Array.isArray(result) ? (result as SqlRow[]) : [];
 }
 
+// Byte counts appear only in operator-facing error text, so whole megabytes are precise enough.
+function mb(bytes: number): number {
+  return Math.round(bytes / (1024 * 1024));
+}
+
 async function parseBody(response: Response): Promise<unknown> {
   if (response.status === 204) return undefined;
   const contentType = response.headers.get("content-type") ?? "";
@@ -286,7 +291,6 @@ export class SupabaseApi {
         } catch {
           // ignore; just report bytes
         }
-        const mb = (n: number) => Math.round(n / (1024 * 1024));
         throw new Error(
           `Query returned too much data (~${mb(text.length)} MB across ${rowCount} rows). ` +
           `Re-run with a LIMIT (and OFFSET to page) or select fewer columns; results must stay ` +

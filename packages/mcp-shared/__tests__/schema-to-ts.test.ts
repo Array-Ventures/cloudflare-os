@@ -24,6 +24,19 @@ function generate(tools: ClassifiedTool[], baseTypes = "// base\n"): string {
   });
 }
 
+// A minimal object schema with exactly one required property of the given type.
+function oneRequiredProperty(property: string, type: string) {
+  return { type: "object", properties: { [property]: { type } }, required: [property] };
+}
+
+// Every `wireName=ArgsInterface` pairing in a generated session file, sorted so two generations
+// can be compared regardless of the order the tools were rendered in.
+function overloadPairs(output: string): string[] {
+  return [...output.matchAll(/callTool\(name: "(\S+)", args: (\S+Args)\)/g)]
+    .map(match => `${match[1]}=${match[2]}`)
+    .toSorted();
+}
+
 function expectTypeScriptToCompile(source: string): void {
   const fileName = "generated.d.ts";
   const options: ts.CompilerOptions = { noEmit: true, strict: true };
@@ -419,12 +432,9 @@ it("gives colliding tool names distinct argument interfaces", () => {
   // one interface name twice is not a harmless duplicate: TypeScript merges same-named interfaces
   // and rejects the merge when members disagree, which costs the agent the whole file rather than
   // one tool.
-  const schema = (property: string, type: string) => ({
-    type: "object", properties: { [property]: { type } }, required: [property],
-  });
   const tools = [
-    tool({ name: "list_issues", inputSchema: schema("team", "string") } as never),
-    tool({ name: "list-issues", inputSchema: schema("team", "number") } as never),
+    tool({ name: "list_issues", inputSchema: oneRequiredProperty("team", "string") } as never),
+    tool({ name: "list-issues", inputSchema: oneRequiredProperty("team", "number") } as never),
   ];
 
   const output = generate(tools);
@@ -445,9 +455,5 @@ it("numbers colliding interfaces by wire name, not by catalog order", () => {
 
   const forward = generate([one, two]);
   const reversed = generate([two, one]);
-  const names = (output: string) =>
-    [...output.matchAll(/callTool\(name: "(\S+)", args: (\S+Args)\)/g)]
-      .map(match => `${match[1]}=${match[2]}`)
-      .toSorted();
-  expect(names(forward)).toEqual(names(reversed));
+  expect(overloadPairs(forward)).toEqual(overloadPairs(reversed));
 });

@@ -18,12 +18,15 @@ interface ImportMeta {
 // The frontend compiles @gadgets/workshop-shared source via path aliases, so it needs
 // minimal type stubs for server-side types that appear in the shared interfaces.
 
+// oxlint-disable typescript/no-extraneous-class -- ambient stand-ins for workerd's base classes:
+// shared code `extends` them, so they must stay classes, and nothing here ever runs.
 declare module "cloudflare:workers" {
   export class WorkerEntrypoint<Env = unknown, Props = unknown> {}
   export class DurableObject<Env = unknown, Props = unknown> {}
   export class RpcTarget {}
   export type RpcStub<T> = T;
 }
+// oxlint-enable typescript/no-extraneous-class
 
 declare type Fetcher<T = unknown> = import('capnweb').RpcStub<T>;
 declare interface DurableObjectClass<T = unknown> {}

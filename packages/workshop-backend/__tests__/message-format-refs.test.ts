@@ -23,6 +23,11 @@ function ref(overrides: Partial<MessageFormatRef> = {}): MessageFormatRef {
   };
 }
 
+// A slash-command request carrying the arguments and the caret position under test.
+function commandRequest(args: string, commandPosition?: number) {
+  return ({id: {gatekeeperId: 1, commandId: "deploy"}, args, commandPosition}) as never;
+}
+
 describe("sanitizeMessageFormatRefs", () => {
   it("keeps well-formed refs, sorted by position", () => {
     let result = sanitizeMessageFormatRefs([
@@ -96,26 +101,23 @@ describe("sanitizeMessageFormatRefs", () => {
 });
 
 describe("sanitizeCommandPosition", () => {
-  const request = (args: string, commandPosition?: number) =>
-      ({id: {gatekeeperId: 1, commandId: "deploy"}, args, commandPosition}) as never;
-
   it("keeps a position inside the arguments", () => {
-    expect(sanitizeCommandPosition(request("Please use for staging", 11))).toBe(11);
+    expect(sanitizeCommandPosition(commandRequest("Please use for staging", 11))).toBe(11);
   });
 
   it("treats a missing, leading or out-of-range position as absent", () => {
     // Absent and 0 render identically -- the command leads the line -- so there is nothing to store.
-    expect(sanitizeCommandPosition(request("staging"))).toBeUndefined();
-    expect(sanitizeCommandPosition(request("staging", 0))).toBeUndefined();
+    expect(sanitizeCommandPosition(commandRequest("staging"))).toBeUndefined();
+    expect(sanitizeCommandPosition(commandRequest("staging", 0))).toBeUndefined();
     // Out of range is display data that can't be honoured, so the command renders where it always
     // did rather than the message being refused.
-    expect(sanitizeCommandPosition(request("staging", 999))).toBeUndefined();
-    expect(sanitizeCommandPosition(request("staging", -1))).toBeUndefined();
-    expect(sanitizeCommandPosition(request("staging", 1.5))).toBeUndefined();
+    expect(sanitizeCommandPosition(commandRequest("staging", 999))).toBeUndefined();
+    expect(sanitizeCommandPosition(commandRequest("staging", -1))).toBeUndefined();
+    expect(sanitizeCommandPosition(commandRequest("staging", 1.5))).toBeUndefined();
   });
 
   it("accepts a position at the very end of the arguments", () => {
     // A command typed last: the trailing space is trimmed, leaving the seam on the boundary.
-    expect(sanitizeCommandPosition(request("ship it with", 12))).toBe(12);
+    expect(sanitizeCommandPosition(commandRequest("ship it with", 12))).toBe(12);
   });
 });
