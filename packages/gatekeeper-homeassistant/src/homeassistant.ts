@@ -1257,6 +1257,7 @@ export class HomeAssistantGatekeeperImpl
     creds: HomeAssistantCredentials,
     approvalQueue: RpcStub<ApprovalQueue>,
   ): SessionContext {
+    // oxlint-disable-next-line typescript/no-this-alias -- read from `ctx`'s method shorthands below.
     const self = this;
     let disposed = false;
     const ctx: SessionContext = {

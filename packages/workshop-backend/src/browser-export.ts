@@ -312,8 +312,8 @@ export async function renderGadgetPdf(
       await waitForDomSettled(page);
       await page.emulateMediaType("print");
       await page.evaluate(title => {
-        let browser = globalThis as unknown as { document: { title: string } };
-        browser.document.title = title;
+        let pageGlobals = globalThis as unknown as { document: { title: string } };
+        pageGlobals.document.title = title;
       }, documentTitle);
       return page.createPDFStream({
         preferCSSPageSize: true,

@@ -1058,6 +1058,34 @@ function defineTool<TParameters extends TSchema>(def: AgentTool<TParameters>): A
   return def as unknown as AgentTool;
 }
 
+// Map key for a gadget binding addition, so the same (gadget, name) pair collapses to one entry.
+function bindingAdditionKey(gadgetId: WorkpieceId, name: string): string {
+  return `${gadgetId}:${name}`;
+}
+
+// Map key for a file within a workpiece, used to track which files a turn has read.
+function fileKey(workpieceId: WorkpieceId, filename: string): string {
+  return `${workpieceId}:${filename}`;
+}
+
+// Renders a thrown tool error exactly the way pi renders it into the live error tool result
+// (an Error contributes its message, anything else is stringified), so the persisted `error`
+// -- which replay shows the model verbatim -- matches what the model saw live.
+function toolErrorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// Wraps a plain-text tool result (the exact text the model sees) with optional recorded notes
+// (see AiToolCall: observedCodeVersion, recorded output) riding along as pi `details` for the
+// turn_end persister to merge into the chat log. Success data rides details; error-path notes
+// go through toolCallNotes instead, because pi drops `details` for thrown errors.
+function toolResult(text: string, notes: Partial<AiToolCall> = {}) {
+  return {
+    content: [{type: "text" as const, text}],
+    details: notes,
+  };
+}
+
 // Runs one agent turn against the chat's history. Returns a checkpoint when the turn compacted
 // instead of prompting the model: the caller commits it, then reruns for a normal turn or stops for
 // `/compact`. Returns undefined when the turn ran.
@@ -1153,13 +1181,13 @@ export async function runAgent(
     return rollingFileContents;
   };
   let applyReplayedChanges = (update: Uint8Array, includeDiff: boolean): string | undefined => {
-    let ydoc = getSessionYDoc();
+    let sessionYDoc = getSessionYDoc();
     let currentContents = getRollingFileContents();
 
     // Observe every gadget's files root while applying the update, collecting touched filenames
     // per root. (An update may span roots; changes to roots with no registry entry are ignored.)
     let observed = gadgetInfos.map(info => {
-      let files = ydoc.getMap<Y.Text>(info.rootName);
+      let files = sessionYDoc.getMap<Y.Text>(info.rootName);
       let touchedFiles = new Set<string>();
       let observer = (events: Y.YEvent<any>[]) => {
         for (let event of events) {
@@ -1177,7 +1205,7 @@ export async function runAgent(
     });
 
     try {
-      Y.applyUpdateV2(ydoc, update);
+      Y.applyUpdateV2(sessionYDoc, update);
     } finally {
       for (let {files, observer} of observed) {
         files.unobserveDeep(observer);
@@ -1266,14 +1294,12 @@ export async function runAgent(
   // the same name.
   let replayedBindingAdditions: {gadgetId: WorkpieceId, name: string, target: WorkpieceId}[] = [];
   let recordedBindingAdditions = new Map<string, number>();
-  let bindingAdditionKey = (gadgetId: WorkpieceId, name: string) => `${gadgetId}:${name}`;
 
   // Track which files have been read in this session, keyed by (workpieceId, filename). Edits
   // aren't allowed before reading. Deliberately not carried across a compaction boundary: an
   // edit has to quote the text it replaces, and a read the summary swallowed no longer tells the
   // agent what that text is, so re-reading is both required and correct.
   let filesRead = new Set<string>();
-  let fileKey = (workpieceId: WorkpieceId, filename: string) => `${workpieceId}:${filename}`;
 
   // Resolve a file tool's optional `workpiece` parameter -- the chat binding name of the target
   // workpiece -- to a workpiece id (or undefined, meaning the workspace's default gadget,
@@ -1961,9 +1987,9 @@ export async function runAgent(
   // log that were never actually flushed to a "changes" message. We should materialize those
   // edits into the `Y.Doc` now so that they can be flushed with the rest of the resumed turn.
   if (pendingReplayEdits.length > 0) {
-    let ydoc = getSessionYDoc();
+    let sessionYDoc = getSessionYDoc();
     for (let edit of pendingReplayEdits) {
-      applyPendingEditToYdoc(ydoc, edit);
+      applyPendingEditToYdoc(sessionYDoc, edit);
     }
 
     pendingReplayEdits = [];
@@ -1995,12 +2021,6 @@ export async function runAgent(
   // needs (the error text, plus e.g. observedCodeVersion) here before rethrowing.
   // Success-path notes ride the tool result's `details` instead.
   let toolCallNotes = new Map<string, Partial<AiToolCall>>();
-
-  // Renders a thrown tool error exactly the way pi renders it into the live error tool result
-  // (an Error contributes its message, anything else is stringified), so the persisted `error`
-  // -- which replay shows the model verbatim -- matches what the model saw live.
-  let toolErrorText = (error: unknown) =>
-      error instanceof Error ? error.message : String(error);
 
   // Set to true once the agent has successfully created a connection request this turn. Used by
   // shouldStopAfterTurn to end the turn (the agent must wait for the user to accept/deny). A
@@ -2285,15 +2305,6 @@ export async function runAgent(
   }
   // `/compact` ends the turn whether or not the boundary could advance; the model is never prompted.
   if (compactionTurn) return;
-
-  // Wraps a plain-text tool result (the exact text the model sees) with optional recorded notes
-  // (see AiToolCall: observedCodeVersion, recorded output) riding along as pi `details` for the
-  // turn_end persister to merge into the chat log. Success data rides details; error-path notes
-  // go through toolCallNotes instead, because pi drops `details` for thrown errors.
-  let toolResult = (text: string, notes: Partial<AiToolCall> = {}) => ({
-    content: [{type: "text" as const, text}],
-    details: notes,
-  });
 
   // Schema fragment for the file tools' workpiece reference. Note that although historical logs
   // allow these tool calls to omit this param, is is required in all new tool calls, hence we do
@@ -2621,9 +2632,9 @@ export async function runAgent(
             // writeFile edits, they ride the chat's proposed changes and revert together with the
             // creation.
             let resolved = hooks.resolveWorkpieceRoot(created.id, true, chatId);
-            let ydoc = getSessionYDoc();
-            ydoc.transact(() => {
-              let root = ydoc.getMap<Y.Text>(resolved.rootName);
+            let sessionYDoc = getSessionYDoc();
+            sessionYDoc.transact(() => {
+              let root = sessionYDoc.getMap<Y.Text>(resolved.rootName);
               for (let [filename, content] of Object.entries(blueprint.files)) {
                 let text = new Y.Text();
                 text.insert(0, content);

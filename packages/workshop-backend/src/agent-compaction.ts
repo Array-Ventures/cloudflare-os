@@ -23,13 +23,19 @@ const DEFAULT_CONTEXT_WINDOW = 128_000;
 // How the turn divides the model's window. The reserved response capacity is both withheld from the
 // prompt's budget and sent as the request's response cap. A Cloudflare model configured by hand has
 // no SUGGESTED_MODELS entry to declare its reservation, so the provider's applies.
+//
+// Limits carried on the config win over the table. They are resolved per-account when the config is
+// assembled (UserDurableObject.getChatContext), which is the only way a provider whose window is
+// per-account and fetched live -- "openai-codex" -- can be budgeted correctly. Keep this precedence
+// in step with modelTokenWindow() in ai-models.ts.
 export function getModelTokenLimits(config: AiModelConfig):
     {inputBudget: number, maxOutputTokens?: number} {
   let model = SUGGESTED_MODELS[config.provider][config.model];
-  let maxOutputTokens = model?.outputLimit ??
+  let maxOutputTokens = config.maxTokens ?? model?.outputLimit ??
       (config.provider === "cloudflare" ? WORKERS_AI_OUTPUT_LIMIT : undefined);
+  let contextWindow = config.contextWindow ?? model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
   return {
-    inputBudget: (model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW) - (maxOutputTokens ?? 0),
+    inputBudget: contextWindow - (maxOutputTokens ?? 0),
     maxOutputTokens,
   };
 }

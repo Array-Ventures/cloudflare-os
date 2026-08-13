@@ -522,12 +522,12 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
           return;  // agent spawners are created in phase two
         }
         try {
-          let id = await gk.getId();
-          createdIds.set(bindingName, id);
+          let gatekeeperId = await gk.getId();
+          createdIds.set(bindingName, gatekeeperId);
           // A spawnerOnly binding exists purely to feed some spawner's env; it is not bound
           // into the gadget itself.
           if (!blueprintBinding.spawnerOnly) {
-            await gadget.bind(bindingName, id);
+            await gadget.bind(bindingName, gatekeeperId);
           }
         } finally {
           gk[Symbol.dispose]();
@@ -552,12 +552,12 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
         if (target.type === "gadget") {
           env[envName] = gadgetId;
         } else {
-          let id = createdIds.get(target.name);
-          if (id === undefined) {
+          let gatekeeperId = createdIds.get(target.name);
+          if (gatekeeperId === undefined) {
             throw new Error(`Agent spawner binding "${bindingName}" references binding ` +
                 `"${target.name}", which was not assigned.`);
           }
-          env[envName] = id;
+          env[envName] = gatekeeperId;
         }
       }
 

@@ -28,6 +28,11 @@ function fakeSql(): TestSql {
 
 const log = { debug() {}, info() {}, warn() {}, error() {}, with() { return log; } };
 const ok = async () => ({ content: [{ type: "text" as const, text: "done" }] });
+const big = async () => ({ content: [{ type: "text" as const, text: "😀".repeat(40_000) }] });
+const declined = async () => {
+  throw new McpProtocolError("MCP server rejected: unknown tool", -32601, "declined");
+};
+const boom = async () => { throw new Error("upstream exploded"); };
 
 describe("ActionStore", () => {
   it("keeps a decided action available until the Gadget collects it", async () => {
@@ -89,9 +94,6 @@ describe("ActionStore", () => {
     // The server answered, so the tool did not run and another attempt cannot duplicate anything.
     const store = new ActionStore(fakeSql());
     const staged = store.stage("send", {});
-    const declined = async () => {
-      throw new McpProtocolError("MCP server rejected: unknown tool", -32601, "declined");
-    };
     await expect(store.apply(staged.id, fn => fn({ callTool: declined } as never), log))
       .rejects.toThrow(/unknown tool/);
 
@@ -134,7 +136,6 @@ describe("ActionStore", () => {
     // Fails safe. A throw site that has not said what it means is not evidence the tool never ran.
     const store = new ActionStore(fakeSql());
     const staged = store.stage("send", {});
-    const boom = async () => { throw new Error("upstream exploded"); };
     await expect(store.apply(staged.id, fn => fn({ callTool: boom } as never), log))
       .rejects.toThrow(/may or may not have taken effect/);
     expect(store.get(staged.id)?.retryable).toBe(false);
@@ -146,9 +147,6 @@ describe("ActionStore", () => {
     // persistently broken endpoint never produces. The facet Durable Object grew without bound.
     const sql = fakeSql();
     const store = new ActionStore(sql);
-    const declined = async () => {
-      throw new McpProtocolError("MCP server rejected: unknown tool", -32601, "declined");
-    };
 
     for (let attempt = 0; attempt < 250; attempt++) {
       const staged = store.stage("send", { attempt });
@@ -165,9 +163,6 @@ describe("ActionStore", () => {
     // for it afterwards.
     const store = new ActionStore(fakeSql());
     const staged = store.stage("send", {});
-    const declined = async () => {
-      throw new McpProtocolError("MCP server rejected: unknown tool", -32601, "declined");
-    };
     await expect(store.apply(staged.id, fn => fn({ callTool: declined } as never), log))
       .rejects.toThrow();
 
@@ -343,7 +338,6 @@ describe("ActionStore", () => {
   it("bounds retained results by UTF-8 bytes", async () => {
     const store = new ActionStore(fakeSql());
     const staged = store.stage("send", {});
-    const big = async () => ({ content: [{ type: "text" as const, text: "😀".repeat(40_000) }] });
     await store.apply(staged.id, fn => fn({ callTool: big } as never), log);
     expect(store.get(staged.id)?.state).toBe("applied");
     expect(store.get(staged.id)?.result?.text).toMatch(/too large to retain/);

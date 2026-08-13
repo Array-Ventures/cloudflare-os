@@ -134,6 +134,12 @@ function displayName(reported: string | undefined): string | undefined {
   return cleaned.length > MAX_SERVER_NAME ? `${cleaned.slice(0, MAX_SERVER_NAME)}\u2026` : cleaned;
 }
 
+// Whether a cached OAuth record still belongs to `issuer`. A record that names no issuer, or a
+// lookup that supplies none, matches anything -- only a mismatch between two stated issuers fails.
+function matchesIssuer(value: { issuer?: string } | undefined, issuer?: string): boolean {
+  return value !== undefined && (!issuer || !value.issuer || value.issuer === issuer);
+}
+
 // Base for a connector's account Durable Object. Subclasses supply where this Worker lives
 // (`baseUrl`), how to hand the finished account back to the Workshop (`mintAccount`), and, only for
 // a deployment-configured endpoint, a preissued bearer token (`staticToken`).
@@ -393,8 +399,6 @@ export abstract class McpAccountBase<E extends AccountEnv, P = unknown>
         throw new Error("This authorization attempt was replaced by a newer connection.");
       }
     };
-    const matchesIssuer = (value: { issuer?: string } | undefined, issuer?: string) =>
-      value !== undefined && (!issuer || !value.issuer || value.issuer === issuer);
 
     return {
       redirectUrl: `${this.baseUrl()}/oauth`,

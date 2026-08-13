@@ -7,6 +7,7 @@ import {
   AiGatewayInfo,
   AiModelProvider,
   SUGGESTED_MODELS,
+  CODEX_MODEL_ID_PREFIX,
 } from '@gadgets/workshop-shared/api'
 import {
   Plus,
@@ -156,25 +157,22 @@ function ProvidersPage() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [codexExpired, setCodexExpired] = useState(false)
-  const [codexSlugs, setCodexSlugs] = useState<Set<string>>(new Set())
 
   const fetchAll = async () => {
     setLoadError(false)
     try {
-      const [modelList, qm, cfg, codex, codexModelList] = await Promise.all([
+      const [modelList, qm, cfg, codex] = await Promise.all([
         authenticatedApi.listModels(),
         authenticatedApi.getQuickModel(),
         authenticatedApi.getAiConfig(),
         authenticatedApi.getCodexStatus(),
-        authenticatedApi.listCodexModels(),
       ])
       setModels(modelList)
       setQuickModel(qm)
       setAiConfig(cfg)
-      // listModels() reports no provider, so codex rows are identified by matching the
-      // configured model id against the connected account's catalog slugs.
+      // listModels() reports no provider, so codex rows are identified by their id prefix --
+      // matching on bare slugs would mis-badge an API-key gpt-5.6-sol, which shares the name.
       setCodexExpired(codex.connected === true && codex.expired === true)
-      setCodexSlugs(new Set(codexModelList.map((m) => m.slug)))
     } catch (err) {
       console.error('Failed to load providers:', err)
       setLoadError(true)
@@ -335,7 +333,7 @@ function ProvidersPage() {
                 model={model}
                 isQuick={quickModel === model.id}
                 isBuiltIn={isBuiltIn(model.id)}
-                needsReconnect={codexExpired && codexSlugs.has(model.id)}
+                needsReconnect={codexExpired && model.id.startsWith(CODEX_MODEL_ID_PREFIX)}
                 onDelete={() => handleDelete(model)}
                 onSetQuick={() => handleSetQuick(model.id)}
               />

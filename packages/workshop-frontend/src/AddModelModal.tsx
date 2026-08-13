@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Dialog, Button, Input, Select, SensitiveInput, Collapsible, useKumoToastManager } from '@cloudflare/kumo'
-import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS, CodexModelOption, CodexStatus } from '@gadgets/workshop-shared/api'
+import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS, CodexModelOption, CodexStatus, CODEX_MODEL_ID_PREFIX } from '@gadgets/workshop-shared/api'
 import { RpcStub } from 'capnweb'
 import { AuthenticatedApi } from '@gadgets/workshop-shared/api'
 
@@ -314,9 +314,14 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       const finalModelId = isSuggested ? selection!.modelId : modelId.trim()
       const finalDisplayName = isSuggested ? selection!.displayName : displayName.trim()
 
+      // Codex slugs collide with the OpenAI API catalog and the model collection is keyed by
+      // this id, so subscription models are prefixed to keep both addable. config.model below
+      // keeps the bare slug the endpoint expects.
       const profile: AiChatAuthorInfo = {
         type: 'agent',
-        id: finalModelId,
+        id: selection!.provider === CODEX_PROVIDER
+          ? `${CODEX_MODEL_ID_PREFIX}${finalModelId}`
+          : finalModelId,
         name: finalDisplayName,
       }
 

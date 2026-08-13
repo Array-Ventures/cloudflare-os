@@ -18,6 +18,13 @@ function stubPages(pages: { tools?: unknown[]; nextCursor?: string }[]): () => n
   return () => calls;
 }
 
+// Answers every request with a JSON-RPC error carrying `message`.
+function stubError(message: string) {
+  vi.stubGlobal("fetch", async () => new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message } }),
+    { status: 200, headers: { "Content-Type": "application/json" } }));
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("McpClient.listTools", () => {

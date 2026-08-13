@@ -49,17 +49,17 @@ export type ListOptions<T = string> = {
 };
 
 // An index where each key matches exactly one record.
-export interface UniqueIndex<T, Key> {
-  get(key: Key): T | undefined;
-  list(options?: ListOptions<Key>): Iterable<T>;
-  delete(key: Key): boolean;
+export interface UniqueIndex<T, IndexKey> {
+  get(key: IndexKey): T | undefined;
+  list(options?: ListOptions<IndexKey>): Iterable<T>;
+  delete(key: IndexKey): boolean;
 }
 
 // An index where each key may match multiple records.
-export interface NonUniqueIndex<T, Key> {
-  get(key: Key): Iterable<T>;
-  list(options?: ListOptions<Key>): Iterable<T>;
-  delete(key: Key): number;
+export interface NonUniqueIndex<T, IndexKey> {
+  get(key: IndexKey): Iterable<T>;
+  list(options?: ListOptions<IndexKey>): Iterable<T>;
+  delete(key: IndexKey): number;
 }
 
 type Key = string | number;
@@ -307,7 +307,7 @@ function createCollection<
   // ---------------------------------------------------------------------------
   // Primary key operations
 
-  let collection: Collection<T, Key> = {
+  let mainCollection: Collection<T, Key> = {
     get(key: Key): T | undefined {
       return mainKv.get(key);
     },
@@ -360,7 +360,7 @@ function createCollection<
     }
   };
 
-  let result: any = collection;
+  let result: any = mainCollection;
 
   // ---------------------------------------------------------------------------
   // Helper for indexing
@@ -455,7 +455,7 @@ function createCollection<
     let index: UniqueIndex<T, Key> = {
       get(key: Key): T | undefined {
         let pk = idxKv.get(key);
-        return pk === undefined ? undefined : collection.get(pk);
+        return pk === undefined ? undefined : mainCollection.get(pk);
       },
       *list(options: ListOptions<Key> = {}): Generator<T, void> {
         if (options.dedupe) {
@@ -463,18 +463,18 @@ function createCollection<
           for (let pk of idxKv.list(options)) {
             if (!seen.has(pk)) {
               seen.add(pk);
-              yield collection.get(pk)!;
+              yield mainCollection.get(pk)!;
             }
           }
         } else {
           for (let pk of idxKv.list(options)) {
-            yield collection.get(pk)!;
+            yield mainCollection.get(pk)!;
           }
         }
       },
       delete(key: Key): boolean {
         let pk = idxKv.get(key);
-        return pk === undefined ? false : collection.delete(pk);
+        return pk === undefined ? false : mainCollection.delete(pk);
       },
     };
     result[idxName] = index;
@@ -508,7 +508,7 @@ function createCollection<
         if (id === undefined) return;
         let child = idxKv.getChild(id.toString());
         for (let pk of child.listKeys()) {
-          yield collection.get(pk)!;
+          yield mainCollection.get(pk)!;
         }
       },
       *list(options: ListOptions<Key> = {}): Generator<T, void> {
@@ -523,7 +523,7 @@ function createCollection<
             for (let pk of child.listKeys({reverse: options.reverse})) {
               if (!seen.has(pk)) {
                 seen.add(pk);
-                yield collection.get(pk)!;
+                yield mainCollection.get(pk)!;
               }
             }
           }
@@ -531,7 +531,7 @@ function createCollection<
           for (let id of Array.from(idxKv.list(options))) {
             let child = idxKv.getChild(id.toString());
             for (let pk of child.listKeys({reverse: options.reverse})) {
-              yield collection.get(pk)!;
+              yield mainCollection.get(pk)!;
             }
           }
         }
@@ -548,7 +548,7 @@ function createCollection<
           //   them, then list again, etc. But it's probably rare to delete() on a non-unique index
           //   anyway?
           for (let pk of Array.from(child.listKeys())) {
-            collection.delete(pk);
+            mainCollection.delete(pk);
             ++count;
           }
           return count;
@@ -613,11 +613,11 @@ export function createTypedStorage<Collections extends Record<string, Collection
 
     let singleton: Singleton<any> = {
       get(): any {
-        let result = storage.kv.get(key);
-        if (result === undefined) {
-          result = defaultValue;
+        let stored = storage.kv.get(key);
+        if (stored === undefined) {
+          stored = defaultValue;
         }
-        return result;
+        return stored;
       },
 
       put(value: any): void {

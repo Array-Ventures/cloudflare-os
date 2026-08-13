@@ -973,6 +973,15 @@ export type AiGatewayInfo = {
   enabled: false;
 };
 
+// Prefix for the configured-model id of a ChatGPT-subscription model.
+//
+// Codex slugs collide with the OpenAI API catalog -- gpt-5.6-sol, -luna and -terra appear in
+// both SUGGESTED_MODELS.openai and the subscription's own catalog -- and a user's model
+// collection is keyed by AiChatAuthorInfo.id. Without a prefix, adding the subscription's
+// gpt-5.6-sol would silently overwrite the API-key model of the same name. `AiModelConfig.model`
+// keeps the bare slug, which is what the endpoint expects.
+export const CODEX_MODEL_ID_PREFIX = "codex:";
+
 // ===== ChatGPT Plus/Pro subscription connection ============================================
 // See plans/codex-subscription-provider.md. Nothing here carries a credential: the OAuth tokens
 // live on the user's Durable Object and never cross this boundary.

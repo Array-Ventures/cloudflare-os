@@ -1993,8 +1993,8 @@ class OverseerImpl implements AgentHooks {
   buildYDoc(version: number | "current"): {ydoc: Y.Doc, version: number} {
     // TODO: Use snapshots.
     let ydoc = new Y.Doc();
-    version = this.replayUpdates(0, version, (version: CodeUpdate) => {
-      Y.applyUpdateV2(ydoc, version.update);
+    version = this.replayUpdates(0, version, (codeUpdate: CodeUpdate) => {
+      Y.applyUpdateV2(ydoc, codeUpdate.update);
     });
     return {ydoc, version};
   }
@@ -2387,6 +2387,7 @@ class OverseerImpl implements AgentHooks {
   async getGadgetFacet(gadgetId: WorkpieceId, chatId?: number): Promise<RpcStub<any>> {
     let facet = this.getGadgetFacetFetcher(gadgetId, chatId);
 
+    // oxlint-disable-next-line typescript/no-this-alias -- the Proxy handler's `get` rebinds `this`.
     let self = this;
 
     // TODO: Make possible to return facet stub over RPC. This Proxy is a hack.
@@ -5500,9 +5501,9 @@ class OverseerImpl implements AgentHooks {
         throw new Error("Timed out waiting for logs from code execution.");
       }
 
-      let log = trace.logs.map(log => {
+      let log = trace.logs.map(entry => {
         // Message is an array of params.
-        return (log.message as any[]).map(part => {
+        return (entry.message as any[]).map(part => {
           return typeof part === "string" ? part : JSON.stringify(part)
         }).join(" ");
       }).join("\n");
@@ -5875,6 +5876,7 @@ class OverseerImpl implements AgentHooks {
     sub.onRpcBroken(_ => unsubscribe());
     this.#tailSubscribers.add(sub);
 
+    // oxlint-disable-next-line typescript/no-this-alias -- `unsubscribe` is hoisted (used above).
     let self = this;
     function unsubscribe() {
       self.#tailSubscribers.delete(sub);
@@ -6962,10 +6964,10 @@ export class TransientStubLoopback
     let ns = ctx.exports.OverseerDurableObject;
     let stub: DurableObjectStub<OverseerDurableObject> =
         ns.get(ns.idFromString(ctx.props.overseerId));
-    let target = stub.getTransientStub(
+    let transientStub = stub.getTransientStub(
         ctx.props.chatId, ctx.props.sequence, ctx.props.stubIndex);
 
-    return new Proxy<TransientStubLoopback>(<any>target, {
+    return new Proxy<TransientStubLoopback>(<any>transientStub, {
       get(target, prop, receiver) {
         return Reflect.get(target, prop, target);
       },
@@ -7002,20 +7004,20 @@ export class GadgetTailLoopback extends WorkerEntrypoint<Cloudflare.Env, GadgetT
   tailStream(event: TailStream.TailEvent<TailStream.Onset>)
       : TailStream.TailEventHandlerType | Promise<TailStream.TailEventHandlerType> {
     return {
-      log: (event: TailStream.TailEvent<TailStream.Log>) => {
+      log: (logEvent: TailStream.TailEvent<TailStream.Log>) => {
         let log: ConsoleLogEvent = {
-          timestamp: new Date(event.timestamp),
-          level: event.event.level,
-          message: event.event.message as any[]
+          timestamp: new Date(logEvent.timestamp),
+          level: logEvent.event.level,
+          message: logEvent.event.message as any[]
         }
         return this.#deliver([log]);
       },
 
-      exception: (event: TailStream.TailEvent<TailStream.Exception>) => {
+      exception: (exceptionEvent: TailStream.TailEvent<TailStream.Exception>) => {
         let log: ConsoleLogEvent = {
-          timestamp: new Date(event.timestamp),
+          timestamp: new Date(exceptionEvent.timestamp),
           level: "error",
-          message: [event.event.message, event.event.stack]
+          message: [exceptionEvent.event.message, exceptionEvent.event.stack]
         }
         return this.#deliver([log]);
       },
@@ -8090,6 +8092,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       }
     }
 
+    // oxlint-disable-next-line typescript/no-this-alias -- read from object-literal methods below.
     let self = this;
     function deliverMessage(record: AiChatMessage) {
       let delivered = record.type === "message" && record.attachments?.length ?

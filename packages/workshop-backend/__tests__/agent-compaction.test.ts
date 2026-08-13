@@ -118,6 +118,25 @@ describe("compaction trigger", () => {
         .toEqual({inputBudget: 128_000, maxOutputTokens: undefined});
   });
 
+  // A ChatGPT-subscription model's window is per-account and fetched live, so it arrives on the
+  // config rather than in SUGGESTED_MODELS (which is deliberately empty for that provider).
+  // Without this, compaction budgets against the 128k default and wastes half the window.
+  it("honors a window carried on the config", () => {
+    expect(getModelTokenLimits({
+      provider: "openai-codex", model: "gpt-5.6-sol", apiToken: "", contextWindow: 258_400,
+    })).toEqual({inputBudget: 258_400, maxOutputTokens: undefined});
+
+    // An explicit output reservation on the config is withheld from the prompt budget.
+    expect(getModelTokenLimits({
+      provider: "openai-codex", model: "gpt-5.6-sol", apiToken: "",
+      contextWindow: 258_400, maxTokens: 8_000,
+    })).toEqual({inputBudget: 250_400, maxOutputTokens: 8_000});
+
+    // Connected but catalog-less (nothing stored yet) still falls back safely.
+    expect(getModelTokenLimits({provider: "openai-codex", model: "gpt-5.6-sol", apiToken: ""}))
+        .toEqual({inputBudget: 128_000, maxOutputTokens: undefined});
+  });
+
   it("recognizes /compact as the newest message, and only there", () => {
     let compact = record(1, user, {
       type: "slashCommand", request: {id: {builtin: true, commandId: "compact"}, args: ""},
