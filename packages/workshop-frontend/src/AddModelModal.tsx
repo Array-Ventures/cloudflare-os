@@ -439,6 +439,15 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
                     Connected{codexStatus?.plan ? ` — ChatGPT ${codexStatus.plan}` : ''}.
                     {' '}{codexModels.length} model{codexModels.length === 1 ? '' : 's'} available.
                   </div>
+                  {/* This panel is reached from the "Manage ChatGPT connection..." entry, which
+                      is not itself a model -- so "Add Model" is disabled here. Say where the
+                      models actually are rather than leaving a dead button. */}
+                  {codexModels.length > 0 && (
+                    <div className="text-sm text-kumo-subtle">
+                      Pick one from <strong>ChatGPT subscription</strong> in the list above to
+                      add it — for example {codexModels[0].displayName}.
+                    </div>
+                  )}
                   {codexStatus?.expired && (
                     <div className="text-sm text-kumo-danger">
                       This sign-in has expired. Reconnect to use these models again.
