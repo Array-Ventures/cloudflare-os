@@ -31,8 +31,9 @@ export type CodexModelInfo = {
 };
 
 export async function fetchCodexModels(
-    credential: CodexCredential, fetcher: typeof fetch = fetch): Promise<CodexModelInfo[]> {
-  const url = `${CODEX_BASE_URL}/codex/models?client_version=${CODEX_CLIENT_VERSION}`;
+    credential: CodexCredential, fetcher: typeof fetch = fetch,
+    baseUrl: string = CODEX_BASE_URL): Promise<CodexModelInfo[]> {
+  const url = `${baseUrl}/codex/models?client_version=${CODEX_CLIENT_VERSION}`;
   const response = await fetcher(url, {
     headers: {
       Authorization: `Bearer ${credential.access}`,

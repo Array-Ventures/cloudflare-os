@@ -159,7 +159,7 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
       userCode: device.userCode,
       verificationUri: CODEX_DEVICE_VERIFICATION_URI,
       expiresAt: device.expiresAt,
-      attempt: new CodexLoginAttemptImpl(pending, this.#user),
+      attempt: new CodexLoginAttemptImpl(pending, this.#user, this.env.CODEX_BASE_URL),
     };
   }
 
@@ -677,7 +677,8 @@ class LoginAttemptImpl extends RpcTarget implements LoginAttempt {
 class CodexLoginAttemptImpl extends RpcTarget implements CodexLoginAttempt {
   constructor(
       private pending: DurableObjectStub<PendingCodexLogin>,
-      private user: DurableObjectStub<UserDurableObject>) {
+      private user: DurableObjectStub<UserDurableObject>,
+      private codexBaseUrl?: string) {
     super();
   }
 
@@ -692,7 +693,7 @@ class CodexLoginAttemptImpl extends RpcTarget implements CodexLoginAttempt {
     await this.user.saveCodexCredential(outcome.credential, []);
 
     try {
-      const models = await fetchCodexModels(outcome.credential);
+      const models = await fetchCodexModels(outcome.credential, fetch, this.codexBaseUrl);
       await this.user.saveCodexCredential(outcome.credential, models);
     } catch (error) {
       return {

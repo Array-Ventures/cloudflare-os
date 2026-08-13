@@ -621,7 +621,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     if (!connection) return [];
     try {
       let credential = await this.#resolveCodexCredential();
-      let models = await fetchCodexModels(credential);
+      let models = await fetchCodexModels(credential, fetch, this.env.CODEX_BASE_URL);
       // Re-read: #resolveCodexCredential may have rotated the credential we captured above.
       let current = this.storage.codex.get();
       if (current) {
@@ -689,6 +689,9 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       ...config,
       apiToken: credential.access,
       contextWindow: stored?.contextWindow ?? config.contextWindow,
+      // Route inference through the relay when one is configured; chatgpt.com rejects requests
+      // carrying workerd's `cf-worker` header.
+      apiUrl: this.env.CODEX_BASE_URL ?? config.apiUrl,
     };
   }
 

@@ -10,7 +10,36 @@ A user clicks "Connect ChatGPT" in the model picker, approves a code in their br
 their ChatGPT plan's models appear alongside their API-key models. Inference is billed to
 their subscription, i.e. not billed at all.
 
-## BLOCKER: `chatgpt.com` refuses requests from workerd
+## RESOLVED: the blocker was the `cf-worker` header, and a relay fixes it
+
+**Root cause, measured.** workerd stamps every outbound subrequest with a `cf-worker` header
+naming the originating Worker, and `chatgpt.com` blocks on it. Proof: the *same* Node process,
+same TLS stack, same second, forwarding to the same URL —
+
+| Forwarded request | Result |
+|---|---|
+| with `cf-worker` | **403**, HTML block page |
+| without `cf-worker` | **401** `{"detail":"Unauthorized"}` — reaches the API |
+
+One header. Nothing else changed.
+
+**The TLS-fingerprint theory below was wrong**, and is kept only because the observations in it
+are real and someone will otherwise re-derive them. workerd's handshake *is* distinctive (JA4
+`t13d0910 00`, no ALPN, 9 ciphers, versus curl's `t13d4907 h2`), and the Codex CLI issues
+genuinely are about rustls fingerprints — but neither is what was stopping us. The header
+explanation was available the whole time and would have been found sooner by dumping what
+workerd actually sends instead of reasoning by elimination.
+
+**The fix**: `scripts/codex-relay.mjs`, a pass-through that drops `cf-worker` and forwards
+everything else. Set `CODEX_BASE_URL` to point at it (see `src/env.d.ts`); `getModelDirect` and
+`fetchCodexModels` both honor it, so inference and the catalog follow the same route. pi still
+builds every request and parses every stream inside the Worker — only the socket moves.
+
+Development: run the relay locally. Production: it must run somewhere that is not a Worker,
+since a Worker cannot remove its own `cf-worker` header — a Cloudflare Container or any small
+Node host. Untested in production.
+
+## Superseded analysis: `chatgpt.com` refuses requests from workerd
 
 Measured 2026-08-13, after the implementation was complete. **This currently prevents the
 feature from working on Cloudflare Workers at all.**

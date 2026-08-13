@@ -9,6 +9,15 @@ declare global {
       // Deployment-wide admin usernames.
       ADMINS?: string[];
 
+      // Base URL for the ChatGPT subscription provider, replacing
+      // https://chatgpt.com/backend-api. Exists because workerd stamps every outbound
+      // subrequest with a `cf-worker` header and chatgpt.com blocks on it (403, HTML block
+      // page) -- so the call has to be relayed by something that can drop the header. Point
+      // this at `scripts/codex-relay.mjs` in development. See
+      // plans/codex-subscription-provider.md. Unset means talk to chatgpt.com directly, which
+      // currently fails.
+      CODEX_BASE_URL?: string;
+
       // Workers AI binding (injected by generate-wrangler-prod / run-dev-server; not in base wrangler.jsonc).
       WORKERS_AI: Ai;
 
