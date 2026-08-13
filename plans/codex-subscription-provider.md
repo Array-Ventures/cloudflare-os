@@ -43,6 +43,32 @@ Consequences:
   the existing `openai` provider, which is already implemented (`getModelViaUserGateway`,
   `docs/ai-gateway-billing.md`). It bills per token instead of using the subscription.
 
+### Why it cannot be worked around inside a Worker
+
+Every published fix for this block is the same move — swap the TLS stack for one that
+impersonates a browser (curl-impersonate, curl_cffi, tls-client, or on the Codex issue itself,
+native-tls instead of rustls). All of them require owning the TLS client. A Worker does not,
+and both routes to owning it are closed:
+
+- **`fetch()`** exposes no TLS surface. `secureTransport` (`off`/`on`/`starttls`) and
+  `startTls()` decide *whether* TLS happens, never how; the mTLS binding attaches a client
+  certificate, which changes what we prove about ourselves, not the ClientHello fingerprint.
+- **Raw TCP + a WASM TLS implementation** would work in principle, and is explicitly ruled out
+  in practice: "Outbound TCP sockets to Cloudflare IP ranges are blocked", and `chatgpt.com`
+  resolves into CLOUDFLARENET (104.18.32.47, 172.64.155.209). ChatGPT being behind Cloudflare
+  is both the cause of the block and the reason the workaround is unavailable.
+
+This is not specific to us. OpenAI's own Codex CLI hits the same wall wherever its TLS stack
+looks unfamiliar — openai/codex#17860 (rustls on Linux blocked, native-tls on macOS fine, same
+network) and #18688. The workaround confirmed in that thread is to stop using the subscription
+and use `OPENAI_API_KEY` against `api.openai.com`, which is exactly this repo's existing
+AI Gateway path.
+
+Anything that does work must therefore originate outside the Worker: a local relay process for
+development, or a Cloudflare Container for production. Note that a container fixes the
+fingerprint but not the second signal — Worker/container egress is datacenter IP space, which
+strict origins score harshly on its own.
+
 ## Status of the underlying protocol
 
 **Unsupported by OpenAI.** These endpoints exist for the Codex CLI; nothing here is
