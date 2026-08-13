@@ -96,6 +96,9 @@ function activityStatus(
   if (record.state === 'pending') {
     return { label: 'Waiting', dotClass: 'bg-kumo-brand', textClass: 'text-kumo-strong' }
   }
+  if (record.type === 'action' && record.invalidationReason) {
+    return { label: 'Invalidated', dotClass: 'bg-kumo-danger', textClass: 'text-kumo-danger' }
+  }
   if (record.state === 'rejected') {
     return { label: 'Denied', dotClass: 'bg-kumo-danger', textClass: 'text-kumo-danger' }
   }
@@ -610,6 +613,11 @@ function HistoryRow({
           {record.description.description && (
             <p className="m-0 whitespace-pre-wrap text-[13px] leading-[18px] tracking-[-0.25px] text-kumo-subtle">
               {record.description.description}
+            </p>
+          )}
+          {record.type === 'action' && record.invalidationReason && (
+            <p className="mb-0 mt-2 whitespace-pre-wrap text-[13px] leading-[18px] tracking-[-0.25px] text-kumo-danger">
+              {record.invalidationReason}
             </p>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] text-kumo-inactive">

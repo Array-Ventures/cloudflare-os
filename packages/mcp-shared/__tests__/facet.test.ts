@@ -1,12 +1,13 @@
 import { expect, it, vi } from "vitest";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { McpFacetBase } from "../src/facet.js";
 import { McpSessionBase } from "../src/session.js";
-import { classifyTool, type ServerTrust } from "../src/tools.js";
+import { classifyTool, toolPolicyFingerprint, type ServerTrust } from "../src/tools.js";
 import type { McpClient, McpTool } from "../src/client.js";
 import type { ToolScope } from "../src/scope.js";
 import type { ScopedCatalog } from "../src/catalog.js";
-import type { ConnectionAccount } from "../src/connection.js";
+import type { ConnectionAccount, McpConnection } from "../src/connection.js";
 import type { ResourceDescription } from "@gadgets/workshop-shared/gatekeeper";
 
 const log = {
@@ -15,6 +16,23 @@ const log = {
   warn(message: string) { this.warnings.push(message); },
   with() { return this; },
 };
+
+function fakeSql(): SqlStorage {
+  const db = new DatabaseSync(":memory:");
+  return {
+    exec<T>(query: string, ...bindings: SQLInputValue[]) {
+      const rows = bindings.length > 0
+        ? db.prepare(query).all(...bindings)
+        : /^\s*(?:SELECT|INSERT.*RETURNING)/is.test(query)
+          ? db.prepare(query).all()
+          : (db.exec(query), []);
+      return {
+        toArray: () => rows as T[],
+        one: () => rows[0] as T,
+      };
+    },
+  } as unknown as SqlStorage;
+}
 
 class TestSession extends McpSessionBase {}
 
@@ -32,6 +50,7 @@ class TestFacet extends McpFacetBase<object, {
   catalogReads = 0;
   remoteTools: McpTool[] = [];
   remoteCalls = 0;
+  beforeRemoteCall: (() => Promise<void>) | undefined;
   beforeCatalogRead: (() => Promise<void>) | undefined;
 
   protected get log() { return log; }
@@ -49,9 +68,10 @@ class TestFacet extends McpFacetBase<object, {
     return this.catalogResult;
   }
   override async call<T>(
-    fn: (client: McpClient) => Promise<T>,
+    fn: (client: McpClient, connection: McpConnection) => Promise<T>,
   ): Promise<T> {
     this.remoteCalls++;
+    await this.beforeRemoteCall?.();
     const client = {
       findTool: async (name: string) => this.remoteTools.find(tool => tool.name === name),
       listTools: async (
@@ -62,8 +82,9 @@ class TestFacet extends McpFacetBase<object, {
         maxTools: number,
         include: (tool: McpTool) => boolean,
       ) => this.remoteTools.filter(include).slice(0, maxTools),
+      callTool: async () => ({ content: [] }),
     } as unknown as McpClient;
-    return fn(client);
+    return fn(client, { authorization: null, sessionId: null, generation: 1 });
   }
   runDiscoveryTest<T>(operation: () => Promise<T>): Promise<T> {
     return this.runDiscovery(operation);
@@ -71,9 +92,9 @@ class TestFacet extends McpFacetBase<object, {
 }
 
 function facet(scope: ToolScope = {}) {
-  const ctx = {
-    props: { endpoint: "https://example.com/mcp", scope },
-    storage: { kv: {} },
+    const ctx = {
+      props: { endpoint: "https://example.com/mcp", scope },
+      storage: { kv: {}, sql: fakeSql() },
   };
   return new TestFacet(ctx as never, {});
 }
@@ -151,6 +172,28 @@ it("does not hydrate portal-native tools from a portal's incomplete catalog", as
   expect(subject.remoteCalls).toBe(0);
 });
 
+it("refreshes a hydrated tool's policy when requested for dispatch", async () => {
+  const subject = facet();
+  subject.catalogResult = Promise.resolve({ tools: [], isPortal: false, truncated: true });
+  subject.remoteTools = [{ name: "search_issues", annotations: { readOnlyHint: true } }];
+
+  await expect(subject.findTool("search_issues")).resolves.toMatchObject({ mode: "read" });
+  subject.remoteTools = [{ name: "search_issues", annotations: { readOnlyHint: false } }];
+  await expect(subject.resolveToolForCall("search_issues"))
+    .resolves.toMatchObject({ entry: { mode: "action" } });
+  expect(subject.remoteCalls).toBe(2);
+});
+
+it("refreshes portal identity before dispatching a newly portal-native tool", async () => {
+  const subject = facet();
+  subject.remoteTools = [
+    { name: "portal_list_servers" },
+    { name: "portal_toggle_servers" },
+  ];
+
+  await expect(subject.resolveToolForCall("portal_toggle_servers")).resolves.toBeUndefined();
+});
+
 it("bounds concurrent discovery work across distinct requests", async () => {
   const subject = facet();
   let active = 0;
@@ -188,4 +231,36 @@ it("bounds concurrent catalog reads", async () => {
   expect(active).toBe(4);
   release();
   await Promise.all(searches);
+});
+
+it("bounds approval-time tool revalidation", async () => {
+  const subject = facet();
+  const tool: McpTool = { name: "send", annotations: { readOnlyHint: false } };
+  subject.catalogResult = Promise.resolve({
+    isPortal: false,
+    truncated: false,
+    tools: [classifyTool(tool, "byo")],
+  });
+  subject.remoteTools = [tool];
+  let active = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  subject.beforeRemoteCall = async () => {
+    active++;
+    await gate;
+    active--;
+  };
+  const snapshot = {
+    policyFingerprint: toolPolicyFingerprint(tool, "byo"),
+    connectionGeneration: 1,
+  };
+  const actions = Array.from(
+    { length: 12 }, (_, i) => subject.stageAction("send", { i }, snapshot).id);
+
+  const applying = actions.map(action => subject.applyAction(action));
+
+  await vi.waitFor(() => expect(active).toBeGreaterThan(0));
+  expect(active).toBe(4);
+  release();
+  await Promise.all(applying);
 });

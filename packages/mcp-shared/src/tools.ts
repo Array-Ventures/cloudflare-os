@@ -149,6 +149,11 @@ function policyClaims(tool: McpTool): string {
   ].join("");
 }
 
+/** Stable snapshot of every mutable input that controls one tool's dispatch policy. */
+export function toolPolicyFingerprint(tool: McpTool, trust: ServerTrust): string {
+  return `${trust}:${policyClaims(tool)}`;
+}
+
 /**
  * Stable fingerprint of a tool catalog, for detecting that an endpoint changed under us.
  *

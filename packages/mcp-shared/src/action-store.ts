@@ -1,6 +1,10 @@
 // Durable lifecycle for approval-gated MCP tool calls. The owning facet supplies its isolated SQLite
 // database; claims are persisted before external I/O so an interrupted write is never replayed.
 
+import {
+  ACTION_INVALIDATED_ERROR_CODE,
+  createActionInvalidatedError,
+} from "@gadgets/workshop-shared/gatekeeper";
 import { callMayHaveTakenEffect, type McpClient, type McpToolCallResult } from "./client.js";
 import type { McpLog } from "./log.js";
 import type { StoredAction } from "./session.js";
@@ -18,6 +22,9 @@ type ActionRow = {
   args_json: string;
   state: StoredAction["state"];
   submitted_at: number;
+  policy_fingerprint: string | null;
+  connection_generation: number | null;
+  dispatched: number | null;
   claimed_at: number | null;
   retryable: number | null;
   result_json: string | null;
@@ -31,6 +38,9 @@ function fromRow(row: ActionRow): StoredAction {
     args: JSON.parse(row.args_json) as Record<string, unknown>,
     state: row.state,
     submittedAt: row.submitted_at,
+    policyFingerprint: row.policy_fingerprint ?? undefined,
+    connectionGeneration: row.connection_generation ?? undefined,
+    dispatched: row.dispatched === null ? undefined : row.dispatched === 1,
     claimedAt: row.claimed_at ?? undefined,
     retryable: row.retryable === null ? undefined : row.retryable === 1,
     result: row.result_json
@@ -45,6 +55,20 @@ export const APPLY_OUTCOME_UNKNOWN_MESSAGE =
   "This call was interrupted after it had been sent, so it may or may not have taken effect. " +
   "Check the server before trying it again.";
 
+/** The approved tool or account policy changed before dispatch, so the action must be restaged. */
+export class ActionInvalidatedError extends Error {
+  /** Stable code retained when this error crosses the gatekeeper RPC boundary. */
+  readonly errorCode = ACTION_INVALIDATED_ERROR_CODE;
+  /** Human-readable reason stored separately from the serialized discriminator. */
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(createActionInvalidatedError(reason).message);
+    this.name = "ActionInvalidatedError";
+    this.reason = reason;
+  }
+}
+
 /** Stores queued MCP actions in one facet-local SQLite table. */
 export class ActionStore {
   #sql: SqlStorage;
@@ -57,17 +81,39 @@ export class ActionStore {
       args_json TEXT NOT NULL CHECK (json_valid(args_json) AND json_type(args_json) = 'object'),
       state TEXT NOT NULL CHECK (state IN ('pending', 'applying', 'applied', 'rejected', 'failed')),
       submitted_at INTEGER NOT NULL,
+      policy_fingerprint TEXT,
+      connection_generation INTEGER,
+      dispatched INTEGER CHECK (dispatched IS NULL OR dispatched IN (0, 1)),
       claimed_at INTEGER,
       retryable INTEGER CHECK (retryable IS NULL OR retryable IN (0, 1)),
       result_json TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
       error TEXT
     ) STRICT`);
+    const columns = new Set(
+      sql.exec<{ name: string }>(
+        "SELECT name FROM pragma_table_info('mcp_actions')",
+      ).toArray().map(column => column.name),
+    );
+    if (!columns.has("policy_fingerprint")) {
+      sql.exec("ALTER TABLE mcp_actions ADD COLUMN policy_fingerprint TEXT");
+    }
+    if (!columns.has("connection_generation")) {
+      sql.exec("ALTER TABLE mcp_actions ADD COLUMN connection_generation INTEGER");
+    }
+    if (!columns.has("dispatched")) {
+      sql.exec("ALTER TABLE mcp_actions ADD COLUMN dispatched INTEGER");
+    }
     // A fresh store means a fresh Durable Object activation. Any persisted claim belonged to an
     // interrupted prior activation and must never be replayed because the write may have landed.
     sql.exec(
       `UPDATE mcp_actions SET state = 'failed', retryable = 0, error = ?
-       WHERE state = 'applying'`,
+       WHERE state = 'applying' AND dispatched IS NOT 0`,
       APPLY_OUTCOME_UNKNOWN_MESSAGE,
+    );
+    sql.exec(
+      `UPDATE mcp_actions SET state = 'failed', retryable = 1,
+         error = 'This call was interrupted before it was sent. Try applying it again.'
+       WHERE state = 'applying' AND dispatched = 0`,
     );
     this.#prune();
   }
@@ -80,18 +126,24 @@ export class ActionStore {
 
   #save(action: StoredAction): void {
     this.#sql.exec(
-      `UPDATE mcp_actions SET state = ?, claimed_at = ?, retryable = ?, result_json = ?, error = ?
+      `UPDATE mcp_actions SET state = ?, claimed_at = ?, retryable = ?, result_json = ?, error = ?,
+         dispatched = ?
        WHERE id = ?`,
       action.state,
       action.claimedAt ?? null,
       action.retryable === undefined ? null : Number(action.retryable),
       action.result === undefined ? null : JSON.stringify(action.result),
       action.error ?? null,
+      action.dispatched === undefined ? null : Number(action.dispatched),
       action.id,
     );
   }
 
-  stage(toolName: string, args: Record<string, unknown>): StoredAction {
+  stage(
+    toolName: string,
+    args: Record<string, unknown>,
+    snapshot?: { policyFingerprint: string; connectionGeneration: number },
+  ): StoredAction {
     let argsJson: string;
     let storedArgs: Record<string, unknown>;
     try {
@@ -116,11 +168,14 @@ export class ActionStore {
 
     const submittedAt = Date.now();
     const { id } = this.#sql.exec<{ id: number }>(
-      `INSERT INTO mcp_actions (tool_name, args_json, state, submitted_at)
-       VALUES (?, ?, 'pending', ?) RETURNING id`,
+      `INSERT INTO mcp_actions (
+         tool_name, args_json, state, submitted_at, policy_fingerprint, connection_generation
+       ) VALUES (?, ?, 'pending', ?, ?, ?) RETURNING id`,
       toolName, argsJson, submittedAt,
+      snapshot?.policyFingerprint ?? null,
+      snapshot?.connectionGeneration ?? null,
     ).one();
-    return { id, toolName, args: storedArgs, state: "pending", submittedAt };
+    return { id, toolName, args: storedArgs, state: "pending", submittedAt, ...snapshot };
   }
 
   discard(id: number): void {
@@ -137,6 +192,10 @@ export class ActionStore {
     if (stored.state === "applied") return;
     if (stored.state === "rejected") throw new Error(`MCP action ${id} was already rejected.`);
     if (stored.state === "failed" && stored.retryable === false) {
+      if (stored.dispatched === false) {
+        throw new ActionInvalidatedError(
+          stored.error ?? "This MCP action became invalid before dispatch.");
+      }
       throw new Error(stored.error ?? `MCP action ${id} cannot be retried.`);
     }
     if (stored.state === "applying") {
@@ -145,15 +204,33 @@ export class ActionStore {
 
     stored.state = "applying";
     stored.claimedAt = Date.now();
+    stored.dispatched = false;
     stored.error = undefined;
     stored.result = undefined;
     this.#save(stored);
 
     let result: McpToolCallResult;
+    let dispatched = false;
     try {
-      result = await call(client => client.callTool(stored.toolName, stored.args));
+      result = await call(client => {
+        dispatched = true;
+        stored.dispatched = true;
+        this.#save(stored);
+        return client.callTool(stored.toolName, stored.args);
+      });
     } catch (err) {
-      const mayHaveLanded = callMayHaveTakenEffect(err);
+      if (err instanceof ActionInvalidatedError) {
+        stored.state = "failed";
+        stored.retryable = false;
+        stored.error = err.reason;
+        this.#save(stored);
+        this.#prune();
+        log.warn("tool call invalidated before dispatch", {
+          event: "action.apply.invalidated", actionId: id, toolName: stored.toolName, error: err,
+        });
+        throw err;
+      }
+      const mayHaveLanded = dispatched && callMayHaveTakenEffect(err);
       stored.state = "failed";
       stored.retryable = !mayHaveLanded;
       stored.error = mayHaveLanded
