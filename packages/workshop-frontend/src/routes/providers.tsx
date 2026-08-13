@@ -38,10 +38,14 @@ function ModelRow({
   isBuiltIn,
   onDelete,
   onSetQuick,
+  needsReconnect,
 }: {
   model: AiChatAuthorInfo
   isQuick: boolean
   isBuiltIn: boolean
+  // A ChatGPT-subscription model whose sign-in has lapsed. Shown greyed with a prompt rather
+  // than hidden: a model that silently vanishes is indistinguishable from a bug.
+  needsReconnect: boolean
   onDelete: () => void
   onSetQuick: () => void
 }) {
@@ -56,8 +60,11 @@ function ModelRow({
           onSetQuick()
         }
       }}
-      title={isQuick ? 'Quick model. Click to clear' : 'Click to set as quick model'}
-      className="group flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150 ease-out hover:bg-kumo-tint"
+      title={needsReconnect
+        ? 'This ChatGPT sign-in has expired. Reconnect from Add provider.'
+        : isQuick ? 'Quick model. Click to clear' : 'Click to set as quick model'}
+      className={`group flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150 ease-out hover:bg-kumo-tint${
+        needsReconnect ? ' opacity-60' : ''}`}
     >
       {/* Neutral monogram — matches the sidebar/workspaces treatment */}
       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-kumo-fill text-[12px] font-medium text-kumo-subtle">
@@ -79,6 +86,11 @@ function ModelRow({
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[rgba(255,72,1,0.10)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.4px] text-kumo-brand">
               <Lightning size={9} weight="fill" />
               quick
+            </span>
+          )}
+          {needsReconnect && (
+            <span className="shrink-0 rounded-full bg-kumo-tint px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.4px] text-kumo-danger">
+              reconnect ChatGPT
             </span>
           )}
         </div>
@@ -143,18 +155,26 @@ function ProvidersPage() {
   const [loadError, setLoadError] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [codexExpired, setCodexExpired] = useState(false)
+  const [codexSlugs, setCodexSlugs] = useState<Set<string>>(new Set())
 
   const fetchAll = async () => {
     setLoadError(false)
     try {
-      const [modelList, qm, cfg] = await Promise.all([
+      const [modelList, qm, cfg, codex, codexModelList] = await Promise.all([
         authenticatedApi.listModels(),
         authenticatedApi.getQuickModel(),
         authenticatedApi.getAiConfig(),
+        authenticatedApi.getCodexStatus(),
+        authenticatedApi.listCodexModels(),
       ])
       setModels(modelList)
       setQuickModel(qm)
       setAiConfig(cfg)
+      // listModels() reports no provider, so codex rows are identified by matching the
+      // configured model id against the connected account's catalog slugs.
+      setCodexExpired(codex.connected === true && codex.expired === true)
+      setCodexSlugs(new Set(codexModelList.map((m) => m.slug)))
     } catch (err) {
       console.error('Failed to load providers:', err)
       setLoadError(true)
@@ -315,6 +335,7 @@ function ProvidersPage() {
                 model={model}
                 isQuick={quickModel === model.id}
                 isBuiltIn={isBuiltIn(model.id)}
+                needsReconnect={codexExpired && codexSlugs.has(model.id)}
                 onDelete={() => handleDelete(model)}
                 onSetQuick={() => handleSetQuick(model.id)}
               />
