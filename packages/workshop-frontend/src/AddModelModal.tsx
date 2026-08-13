@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Dialog, Button, Input, Select, SensitiveInput, Collapsible, useKumoToastManager } from '@cloudflare/kumo'
-import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS, CodexModelOption, CodexStatus, CODEX_MODEL_ID_PREFIX } from '@gadgets/workshop-shared/api'
+import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS, CodexModelOption, CODEX_MODEL_ID_PREFIX } from '@gadgets/workshop-shared/api'
+import CodexConnectPanel from './CodexConnectPanel'
+import { useCodexConnection } from './useCodexConnection'
 import { RpcStub } from 'capnweb'
 import { AuthenticatedApi } from '@gadgets/workshop-shared/api'
 
@@ -149,12 +151,11 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
   // Advanced settings collapsible state
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
-  // ChatGPT subscription connection state.
-  const [codexStatus, setCodexStatus] = useState<CodexStatus | null>(null)
-  const [codexModels, setCodexModels] = useState<CodexModelOption[]>([])
-  const [codexCode, setCodexCode] = useState<{ userCode: string, verificationUri: string } | null>(null)
-  const [codexBusy, setCodexBusy] = useState(false)
-  const [codexError, setCodexError] = useState<string | null>(null)
+  // The ChatGPT connection owns its own state; the modal only needs its model list and panel.
+  const codex = useCodexConnection(authenticatedApi, {
+    active: visible,
+    onDisconnected: () => { setSelection(null); setSelectValue(undefined) },
+  })
 
   const gatewayMode = aiConfig?.enabled === true
   const enabledProviders: Set<string> | null = gatewayMode
@@ -173,116 +174,13 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       setApiUrl('')
       setErrors({})
       setAdvancedOpen(false)
-      setCodexCode(null)
-      setCodexError(null)
-      setCodexBusy(false)
     }
   }, [visible])
-
-  // Refresh the ChatGPT connection whenever the picker opens. The catalog is per-account and
-  // changes without notice, so a list cached at connect time goes stale; refreshCodexModels
-  // falls back to the stored list if the network call fails.
-  useEffect(() => {
-    if (!visible) return
-    let cancelled = false
-    void (async () => {
-      try {
-        const status = await authenticatedApi.getCodexStatus()
-        if (cancelled) return
-        setCodexStatus(status)
-        if (!status.connected) {
-          setCodexModels([])
-          return
-        }
-        const models = await authenticatedApi.refreshCodexModels()
-        if (!cancelled) setCodexModels(models)
-      } catch (error) {
-        // A failure here only means the ChatGPT group is empty; the rest of the picker works.
-        console.error('Failed to load ChatGPT connection:', error)
-      }
-    })()
-    return () => { cancelled = true }
-  }, [visible, authenticatedApi])
-
-  const handleCodexConnect = async () => {
-    setCodexBusy(true)
-    setCodexError(null)
-    try {
-      const start = await authenticatedApi.startCodexLogin()
-      setCodexCode({ userCode: start.userCode, verificationUri: start.verificationUri })
-      // Resolves when the user approves, the code expires, or the attempt fails. The credential
-      // is already stored server-side by the time this returns -- it never reaches the client.
-      const result = await start.attempt.wait()
-      if (result.state === 'failed') {
-        setCodexError(result.message)
-        setCodexCode(null)
-        return
-      }
-      // `complete` with a warning means the account is connected and saved but its model list
-      // did not load. Show the connected state and the warning, not an error -- the sign-in
-      // stands and the list can be retried.
-      const [status, models] = await Promise.all([
-        authenticatedApi.getCodexStatus(),
-        authenticatedApi.listCodexModels(),
-      ])
-      setCodexStatus(status)
-      setCodexModels(models)
-      setCodexCode(null)
-      setCodexError(result.warning ?? null)
-      toasts.add({
-        title: result.warning ? 'ChatGPT connected, models unavailable' : 'ChatGPT account connected',
-        variant: result.warning ? 'warning' : 'success',
-      })
-    } catch (error: any) {
-      console.error('ChatGPT sign-in failed:', error)
-      setCodexError(error?.message ?? 'Sign-in failed. Try again.')
-    } finally {
-      setCodexBusy(false)
-    }
-  }
-
-  // Retry just the catalog fetch. Used when the sign-in succeeded but loading the model list
-  // did not -- reconnecting would work too, but it would make the user re-approve for nothing.
-  const handleCodexRetryModels = async () => {
-    setCodexBusy(true)
-    setCodexError(null)
-    try {
-      const models = await authenticatedApi.refreshCodexModels()
-      setCodexModels(models)
-      if (models.length === 0) {
-        setCodexError('Still could not load models for this account.')
-      }
-    } catch (error: any) {
-      setCodexError(error?.message ?? 'Could not load models.')
-    } finally {
-      setCodexBusy(false)
-    }
-  }
-
-  const handleCodexDisconnect = async () => {
-    setCodexBusy(true)
-    try {
-      await authenticatedApi.disconnectCodex()
-      setCodexStatus({ connected: false })
-      setCodexModels([])
-      setCodexCode(null)
-      setCodexError(null)
-      setSelection(null)
-      setSelectValue(undefined)
-      toasts.add({ title: 'ChatGPT account disconnected', variant: 'success' })
-    } catch (error) {
-      console.error('Failed to disconnect ChatGPT:', error)
-      toasts.add({ title: 'Failed to disconnect', variant: 'error' })
-    } finally {
-      setCodexBusy(false)
-    }
-  }
 
   const handleModelSelect = (value: string) => {
     setSelectValue(value)
     setErrors({})
-    setCodexError(null)
-    const sel = decodeSelection(value, codexModels)
+    const sel = decodeSelection(value, codex.models)
     setSelection(sel)
 
     if (sel.type === 'custom' || sel.type === 'codex-connect') {
@@ -370,8 +268,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
     }
   }
 
-  const codexConnected = codexStatus?.connected === true
-  const options = buildOptions(gatewayMode, enabledProviders, codexModels, codexConnected)
+  const options = buildOptions(gatewayMode, enabledProviders, codex.models, codex.connected)
   const showCustomFields = selection?.type === 'custom'
   const example = selection ? exampleModel(selection.provider) : null
   const isOllama = selection?.provider === 'ollama'
@@ -431,81 +328,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
           </Select>
 
           {/* ChatGPT subscription: sign-in panel instead of credential fields. */}
-          {showCodexPanel && (
-            <div className="rounded-md border border-kumo-line p-4 space-y-3">
-              {codexConnected && !codexCode ? (
-                <>
-                  <div className="text-sm">
-                    Connected{codexStatus?.plan ? ` — ChatGPT ${codexStatus.plan}` : ''}.
-                    {' '}{codexModels.length} model{codexModels.length === 1 ? '' : 's'} available.
-                  </div>
-                  {/* This panel is reached from the "Manage ChatGPT connection..." entry, which
-                      is not itself a model -- so "Add Model" is disabled here. Say where the
-                      models actually are rather than leaving a dead button. */}
-                  {codexModels.length > 0 && (
-                    <div className="text-sm text-kumo-subtle">
-                      Pick one from <strong>ChatGPT subscription</strong> in the list above to
-                      add it — for example {codexModels[0].displayName}.
-                    </div>
-                  )}
-                  {codexStatus?.expired && (
-                    <div className="text-sm text-kumo-danger">
-                      This sign-in has expired. Reconnect to use these models again.
-                    </div>
-                  )}
-                  <div className="flex gap-2">
-                    {/* Connected with no models means the catalog call failed; the sign-in is
-                        still good, so offer a retry rather than making them reconnect. */}
-                    {codexModels.length === 0 && (
-                      <Button variant="primary" onClick={handleCodexRetryModels} loading={codexBusy}>
-                        Load models
-                      </Button>
-                    )}
-                    <Button variant="secondary" onClick={handleCodexConnect} loading={codexBusy}>
-                      {codexStatus?.expired ? 'Reconnect ChatGPT' : 'Reconnect'}
-                    </Button>
-                    <Button variant="secondary" onClick={handleCodexDisconnect} disabled={codexBusy}>
-                      Disconnect
-                    </Button>
-                  </div>
-                </>
-              ) : codexCode ? (
-                <>
-                  <div className="text-sm">
-                    Open{' '}
-                    <a
-                      href={codexCode.verificationUri}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline"
-                    >
-                      {codexCode.verificationUri}
-                    </a>
-                    {' '}and enter this code:
-                  </div>
-                  <div className="font-mono text-2xl tracking-widest select-all">
-                    {codexCode.userCode}
-                  </div>
-                  <div className="text-sm text-kumo-subtle">
-                    Waiting for you to approve... this window will update automatically.
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="text-sm">
-                    Sign in with your ChatGPT Plus or Pro account to use its models. Usage counts
-                    against your ChatGPT plan rather than being billed per token.
-                  </div>
-                  <Button variant="primary" onClick={handleCodexConnect} loading={codexBusy}>
-                    Connect ChatGPT
-                  </Button>
-                </>
-              )}
-              {codexError && (
-                <div className="text-sm text-kumo-danger">{codexError}</div>
-              )}
-            </div>
-          )}
+          {showCodexPanel ? <CodexConnectPanel codex={codex} /> : null}
 
           {/* Custom model fields */}
           {showCustomFields && (

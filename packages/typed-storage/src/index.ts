@@ -57,17 +57,17 @@ export type ListOptions<T = string> = {
 };
 
 /** An index where each key matches exactly one record. */
-export interface UniqueIndex<T, Key> {
-  get(key: Key): T | undefined;
-  list(options?: ListOptions<Key>): Iterable<T>;
-  delete(key: Key): boolean;
+export interface UniqueIndex<T, IndexKey> {
+  get(key: IndexKey): T | undefined;
+  list(options?: ListOptions<IndexKey>): Iterable<T>;
+  delete(key: IndexKey): boolean;
 }
 
 /** An index where each key may match multiple records. */
-export interface NonUniqueIndex<T, Key> {
-  get(key: Key): Iterable<T>;
-  list(options?: ListOptions<Key>): Iterable<T>;
-  delete(key: Key): number;
+export interface NonUniqueIndex<T, IndexKey> {
+  get(key: IndexKey): Iterable<T>;
+  list(options?: ListOptions<IndexKey>): Iterable<T>;
+  delete(key: IndexKey): number;
 }
 
 type Key = string | number;

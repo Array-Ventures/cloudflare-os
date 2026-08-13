@@ -69,7 +69,7 @@ export async function runCodexLoginPoll(
  */
 export class PendingCodexLogin extends DurableObject<Cloudflare.Env> {
   #outcome?: CodexLoginOutcome;
-  #waiters: { resolve: (outcome: CodexLoginOutcome) => void }[] = [];
+  #waiters: ((outcome: CodexLoginOutcome) => void)[] = [];
   #started = false;
 
   /** Start the device auth and begin polling. Returns what the UI must show the user. */
@@ -82,18 +82,30 @@ export class PendingCodexLogin extends DurableObject<Cloudflare.Env> {
   }
 
   async #run(device: CodexDeviceAuth): Promise<void> {
-    const outcome = await runCodexLoginPoll(device, {
-      poll: () => pollCodexDeviceAuth(device),
-      sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
-      now: () => Date.now(),
-    });
+    let outcome: CodexLoginOutcome;
+    try {
+      outcome = await runCodexLoginPoll(device, {
+        poll: () => pollCodexDeviceAuth(device),
+        sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+        now: () => Date.now(),
+      });
+    } catch (error) {
+      // runCodexLoginPoll converts poll failures into an outcome, so reaching here means
+      // something unexpected threw. Settle anyway: an unresolved waiter leaves the user's panel
+      // spinning until they give up, which is worse than a reported failure.
+      outcome = { state: "failed", message: `Sign-in failed unexpectedly: ${error}` };
+    }
     if (outcome.state === "failed") {
       logger.info("codex sign-in did not complete", {
         event: "codex.login.failed", error: outcome.message,
       });
     }
+    this.#settle(outcome);
+  }
+
+  #settle(outcome: CodexLoginOutcome): void {
     this.#outcome = outcome;
-    for (const waiter of this.#waiters.splice(0)) waiter.resolve(outcome);
+    for (const resolve of this.#waiters.splice(0)) resolve(outcome);
   }
 
   /**
@@ -105,7 +117,7 @@ export class PendingCodexLogin extends DurableObject<Cloudflare.Env> {
   async awaitResult(): Promise<CodexLoginOutcome> {
     if (this.#outcome) return this.#outcome;
     return await new Promise<CodexLoginOutcome>(resolve => {
-      this.#waiters.push({ resolve });
+      this.#waiters.push(resolve);
     });
   }
 }

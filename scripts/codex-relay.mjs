@@ -23,6 +23,7 @@
 
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const UPSTREAM = "https://chatgpt.com/backend-api";
 const PORT = Number(process.env.CODEX_RELAY_PORT || 8788);
@@ -58,6 +59,11 @@ const server = createServer(async (req, res) => {
 
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
 
+  // Cancel the upstream request if the client hangs up mid-stream, rather than holding the
+  // connection (and the model's response) open for nobody.
+  const abort = new AbortController();
+  req.on("aborted", () => abort.abort());
+
   try {
     const upstream = await fetch(target, {
       method: req.method,
@@ -65,6 +71,7 @@ const server = createServer(async (req, res) => {
       // `duplex: "half"` is required by undici whenever the body is a stream.
       ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
       redirect: "manual",
+      signal: abort.signal,
     });
 
     res.statusCode = upstream.status;
@@ -79,16 +86,23 @@ const server = createServer(async (req, res) => {
       Date.now() - started}ms)`);
 
     if (upstream.body) {
-      // Pipe rather than buffer: inference responses are SSE and must arrive incrementally.
-      for await (const chunk of upstream.body) {
-        res.write(chunk);
-        // Flush each SSE chunk instead of waiting for Node's buffer to fill.
-        res.flushHeaders?.();
-      }
+      // Stream rather than buffer: inference responses are SSE and must arrive incrementally.
+      // `pipeline` propagates backpressure, so a slow client cannot make this process accumulate
+      // the whole response in memory, and it destroys both ends if either side fails.
+      await pipeline(Readable.fromWeb(upstream.body), res);
+    } else {
+      res.end();
     }
-    res.end();
   } catch (error) {
+    // The client hanging up is normal (a cancelled turn), not a failure worth reporting.
+    if (abort.signal.aborted) return;
     console.error(`${req.method} ${req.url} -> relay error: ${error}`);
+    // Headers are already sent once streaming has begun, so the only honest thing left is to
+    // drop the connection -- a half-written SSE stream cannot become a JSON error.
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
     res.statusCode = 502;
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ error: { message: `codex relay failed: ${error}` } }));
