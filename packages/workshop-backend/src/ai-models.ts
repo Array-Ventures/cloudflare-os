@@ -8,6 +8,8 @@ import { stream as anthropicMessagesStream } from "@earendil-works/pi-ai/api/ant
 import { stream as googleGenerativeAiStream } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { stream as openaiCompletionsStream } from "@earendil-works/pi-ai/api/openai-completions";
 import { stream as openaiResponsesStream } from "@earendil-works/pi-ai/api/openai-responses";
+import { stream as openaiCodexResponsesStream }
+    from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { CLOUDFLARE_WORKERS_AI_MODELS } from "@earendil-works/pi-ai/providers/cloudflare-workers-ai.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
@@ -111,6 +113,8 @@ const API_STREAMS: Record<string, StreamFunction<Api, SimpleStreamOptions>> = {
   "openai-responses": openaiResponsesStream as StreamFunction<Api, SimpleStreamOptions>,
   "openai-completions": openaiCompletionsStream as StreamFunction<Api, SimpleStreamOptions>,
   "google-generative-ai": googleGenerativeAiStream as StreamFunction<Api, SimpleStreamOptions>,
+  "openai-codex-responses":
+      openaiCodexResponsesStream as StreamFunction<Api, SimpleStreamOptions>,
 };
 
 const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -124,6 +128,9 @@ function catalogModel(provider: AiModelConfig["provider"], modelId: string): Mod
     case "google": return (GOOGLE_MODELS as Record<string, Model<Api>>)[modelId];
     case "cloudflare": return (CLOUDFLARE_WORKERS_AI_MODELS as Record<string, Model<Api>>)[modelId];
     case "ollama": return undefined;
+    // No build-time catalog: the subscription's window/metadata are per-account and arrive on
+    // AiModelConfig, resolved from the user's stored /codex/models response.
+    case "openai-codex": return undefined;
     default: return undefined;
   }
 }
@@ -606,6 +613,26 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
           ...window,
           thinkingLevelMap: catalog?.thinkingLevelMap,
           compat: catalog?.compat,
+        },
+        apiKey: config.apiToken,
+        sessionAffinity,
+      });
+    case "openai-codex":
+      // ChatGPT Plus/Pro subscription. `apiToken` holds a short-lived OAuth access token, not
+      // an API key -- UserDurableObject.getChatContext() mints it per turn. pi re-derives the
+      // chatgpt-account-id header from that token's own JWT, so it is the only credential we
+      // pass. Zero cost: a subscription has no per-token price.
+      return makeHandle({
+        model: {
+          id: config.model,
+          name: config.model,
+          api: "openai-codex-responses",
+          provider: "openai-codex",
+          baseUrl: config.apiUrl ?? "https://chatgpt.com/backend-api",
+          reasoning: true,
+          input: ["text", "image"],
+          cost: ZERO_COST,
+          ...window,
         },
         apiKey: config.apiToken,
         sessionAffinity,

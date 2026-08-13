@@ -944,7 +944,8 @@ export type CloudflareAccountOption = {
 };
 
 // Supported AI providers.
-export type AiModelProvider = "openai" | "anthropic" | "google" | "cloudflare" | "ollama";
+export type AiModelProvider =
+    "openai" | "anthropic" | "google" | "cloudflare" | "ollama" | "openai-codex";
 
 // Information about the AI gateway configuration. Returned by `AuthenticatedApi.getAiConfig()`.
 export type AiGatewayInfo = {
@@ -1011,6 +1012,11 @@ export const SUGGESTED_MODELS: Record<
     "gemini-3.6-flash": {name: "Gemini 3.6 Flash", contextWindow: 1048576},
   },
   "ollama": {
+  },
+  // Deliberately empty. Codex models come from the user's own /codex/models response, which is
+  // per-account and changes without notice; hardcoding it here is what produced the
+  // 272k-vs-1.05M window disagreement above. See plans/codex-subscription-provider.md.
+  "openai-codex": {
   },
 };
 

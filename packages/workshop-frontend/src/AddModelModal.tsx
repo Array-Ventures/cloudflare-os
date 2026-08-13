@@ -22,6 +22,7 @@ const PROVIDER_LABELS: Record<AiModelProvider, string> = {
   google: 'Google',
   cloudflare: 'Cloudflare Workers AI',
   ollama: 'Ollama',
+  'openai-codex': 'ChatGPT subscription',
 }
 
 // Placeholder hinting at the shape of each provider's API token.
@@ -31,6 +32,8 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
   google: 'AIza...',
   cloudflare: 'Cloudflare API token',
   ollama: '(optional)',
+  // Never shown: this provider authenticates by sign-in, not by a pasted token.
+  'openai-codex': '',
 }
 
 // Example used in the custom-model placeholders for providers that have no suggested models
