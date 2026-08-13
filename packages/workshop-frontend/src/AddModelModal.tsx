@@ -215,8 +215,12 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       const result = await start.attempt.wait()
       if (result.state === 'failed') {
         setCodexError(result.message)
+        setCodexCode(null)
         return
       }
+      // `complete` with a warning means the account is connected and saved but its model list
+      // did not load. Show the connected state and the warning, not an error -- the sign-in
+      // stands and the list can be retried.
       const [status, models] = await Promise.all([
         authenticatedApi.getCodexStatus(),
         authenticatedApi.listCodexModels(),
@@ -224,10 +228,32 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       setCodexStatus(status)
       setCodexModels(models)
       setCodexCode(null)
-      toasts.add({ title: 'ChatGPT account connected', variant: 'success' })
+      setCodexError(result.warning ?? null)
+      toasts.add({
+        title: result.warning ? 'ChatGPT connected, models unavailable' : 'ChatGPT account connected',
+        variant: result.warning ? 'warning' : 'success',
+      })
     } catch (error: any) {
       console.error('ChatGPT sign-in failed:', error)
       setCodexError(error?.message ?? 'Sign-in failed. Try again.')
+    } finally {
+      setCodexBusy(false)
+    }
+  }
+
+  // Retry just the catalog fetch. Used when the sign-in succeeded but loading the model list
+  // did not -- reconnecting would work too, but it would make the user re-approve for nothing.
+  const handleCodexRetryModels = async () => {
+    setCodexBusy(true)
+    setCodexError(null)
+    try {
+      const models = await authenticatedApi.refreshCodexModels()
+      setCodexModels(models)
+      if (models.length === 0) {
+        setCodexError('Still could not load models for this account.')
+      }
+    } catch (error: any) {
+      setCodexError(error?.message ?? 'Could not load models.')
     } finally {
       setCodexBusy(false)
     }
@@ -419,6 +445,13 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
                     </div>
                   )}
                   <div className="flex gap-2">
+                    {/* Connected with no models means the catalog call failed; the sign-in is
+                        still good, so offer a retry rather than making them reconnect. */}
+                    {codexModels.length === 0 && (
+                      <Button variant="primary" onClick={handleCodexRetryModels} loading={codexBusy}>
+                        Load models
+                      </Button>
+                    )}
                     <Button variant="secondary" onClick={handleCodexConnect} loading={codexBusy}>
                       {codexStatus?.expired ? 'Reconnect ChatGPT' : 'Reconnect'}
                     </Button>

@@ -681,19 +681,23 @@ class CodexLoginAttemptImpl extends RpcTarget implements CodexLoginAttempt {
     super();
   }
 
-  async wait(): Promise<{ state: "complete" } | { state: "failed"; message: string }> {
+  async wait(): Promise<
+      { state: "complete"; warning?: string } | { state: "failed"; message: string }> {
     const outcome = await this.pending.awaitResult();
     if (outcome.state === "failed") return outcome;
 
-    // Signed in. Fetch the account's catalog and store both together, so a connected account is
-    // never left without models.
+    // Persist the credential BEFORE anything else can fail. Sign-in is the interactive step --
+    // the user had to go to a browser and type a code -- so it must not be discarded because a
+    // follow-up network call went wrong. The catalog can be retried; the approval cannot.
+    await this.user.saveCodexCredential(outcome.credential, []);
+
     try {
       const models = await fetchCodexModels(outcome.credential);
       await this.user.saveCodexCredential(outcome.credential, models);
     } catch (error) {
       return {
-        state: "failed",
-        message: `Signed in, but could not load your models: ` +
+        state: "complete",
+        warning: `Signed in, but could not load your models: ` +
             `${error instanceof Error ? error.message : String(error)}`,
       };
     }

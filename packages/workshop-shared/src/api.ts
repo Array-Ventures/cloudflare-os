@@ -1008,7 +1008,13 @@ export type CodexStatus = {
 export interface CodexLoginAttempt extends RpcTarget {
   // Blocks until the user approves the code, the code expires, or the attempt fails. On success
   // the credential has already been stored server-side by the time this resolves.
-  wait(): Promise<{ state: "complete" } | { state: "failed"; message: string }>;
+  //
+  // `warning` means the sign-in itself succeeded and was saved, but loading the account's model
+  // list did not. The connection is usable and the list can be retried; this is deliberately not
+  // a failure, because discarding a completed sign-in over a secondary call is worse than
+  // reporting an empty model list.
+  wait(): Promise<
+    { state: "complete"; warning?: string } | { state: "failed"; message: string }>;
 }
 
 // Returned by `startCodexLogin()`: what to show the user, plus how to await the outcome.

@@ -10,6 +10,39 @@ A user clicks "Connect ChatGPT" in the model picker, approves a code in their br
 their ChatGPT plan's models appear alongside their API-key models. Inference is billed to
 their subscription, i.e. not billed at all.
 
+## BLOCKER: `chatgpt.com` refuses requests from workerd
+
+Measured 2026-08-13, after the implementation was complete. **This currently prevents the
+feature from working on Cloudflare Workers at all.**
+
+| From | `auth.openai.com` | `chatgpt.com/backend-api` |
+|---|---|---|
+| curl / Node, same machine | 200 | 401 JSON — request reaches the API |
+| workerd (`wrangler dev`, and the vitest workers pool) | 200 | **403, an HTML block page** |
+
+Identical URL, headers and machine; the only variable is the runtime. The 403 body is HTML
+rather than the API's JSON, so the request is stopped at the edge before it is ever
+authenticated — an unauthenticated curl gets a clean `{"detail":"Unauthorized"}`, which proves
+the block is not about the token. It is not User-Agent driven either: `codex_cli_rs/…`,
+`workerd`, a browser string and no UA at all all reach the API from curl.
+
+The likely cause is TLS/HTTP client fingerprinting by the bot protection in front of
+`chatgpt.com`, which workerd's stack does not satisfy. Nothing we can set from inside a Worker
+changes that.
+
+Consequences:
+
+- **Sign-in works.** `auth.openai.com` is happy with workerd, so the whole device-code flow —
+  the genuinely novel part — is verified working end to end.
+- **Inference does not.** The 403 hits `/codex/responses` as well as `/codex/models`, so this is
+  not a catalog problem that could be worked around by shipping a static model list.
+- **Untested variable:** only local `wrangler dev` was measured. A *deployed* Worker egresses
+  from Cloudflare's network rather than a laptop, and may be treated differently — in either
+  direction. That is the one experiment left before calling this dead on Workers.
+- If it is dead, the working alternative needs no new code: AI Gateway Unified Billing through
+  the existing `openai` provider, which is already implemented (`getModelViaUserGateway`,
+  `docs/ai-gateway-billing.md`). It bills per token instead of using the subscription.
+
 ## Status of the underlying protocol
 
 **Unsupported by OpenAI.** These endpoints exist for the Codex CLI; nothing here is

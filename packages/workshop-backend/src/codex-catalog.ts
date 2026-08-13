@@ -45,9 +45,19 @@ export async function fetchCodexModels(
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
+    // An HTML body means we were stopped at the edge rather than answered by the API, which is a
+    // different problem from a bad token: surface the edge's own trace ids instead of a wall of
+    // markup. `cf-mitigated` names the bot-management action when there is one.
+    const html = body.trimStart().startsWith("<");
+    const trace = [
+      response.headers.get("cf-mitigated") && `cf-mitigated=${response.headers.get("cf-mitigated")}`,
+      response.headers.get("cf-ray") && `cf-ray=${response.headers.get("cf-ray")}`,
+    ].filter(Boolean).join(" ");
     throw new Error(
         `OpenAI Codex model catalog request failed (${response.status})` +
-        (body ? `: ${body.slice(0, 200)}` : ""));
+        (html
+          ? `: blocked before reaching the API${trace ? ` (${trace})` : ""}`
+          : body ? `: ${body.slice(0, 200)}` : ""));
   }
 
   const json = await response.json() as any;
