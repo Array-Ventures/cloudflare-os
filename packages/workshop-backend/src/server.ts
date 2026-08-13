@@ -1,7 +1,7 @@
 import { RpcStub, RpcTarget, newHttpBatchRpcResponse, newWebSocketRpcSession, RpcSessionOptions } from "capnweb";
 import { validateRpc } from "capnweb-validate";
 import type { JWTPayload } from "jose";
-import { PublicApi, AuthenticatedApi, Overseer, GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, AiGatewayInfo, AiModelProvider, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, ObserverConfigCallback, BlueprintLibrarySummary, BlueprintPublicInfo, BlueprintUserSummary, BlueprintBindingAssignment, AgentSpawnerConfig, WorkpieceId, BLUEPRINT_SCREENSHOT_PATH_PREFIX, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ServerConfig, CloudflareUsageInfo, CloudflareAccountOption, LoginAttempt, GatekeeperAppInfo, AdminApi, GatekeeperVendorInfo, OutputFormatOffer, ListOutputsResult, createOpenGadgetError, getOpenGadgetErrorCode, OPEN_GADGET_ERROR_CODES, AUTH_ERROR_CODES, createAuthError } from '@gadgets/workshop-shared/api';
+import { PublicApi, AuthenticatedApi, Overseer, GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, AiGatewayInfo, AiModelProvider, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, ObserverConfigCallback, BlueprintLibrarySummary, BlueprintPublicInfo, BlueprintUserSummary, BlueprintBindingAssignment, AgentSpawnerConfig, WorkpieceId, BLUEPRINT_SCREENSHOT_PATH_PREFIX, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ServerConfig, CloudflareUsageInfo, CloudflareAccountOption, LoginAttempt, GatekeeperAppInfo, AdminApi, GatekeeperVendorInfo, OutputFormatOffer, ListOutputsResult, createOpenGadgetError, getOpenGadgetErrorCode, OPEN_GADGET_ERROR_CODES, AUTH_ERROR_CODES, createAuthError, CodexLoginStart, CodexStatus, CodexModelOption, CodexLoginAttempt } from '@gadgets/workshop-shared/api';
 import type { UiFeatureFlags } from "@gadgets/workshop-shared/feature-flags";
 import { getServerConfig } from "./deployment-config.js";
 import { isPasswordAuthEnabled, getAuthGatekeeperAllowlist } from "./auth/config.js";
@@ -9,10 +9,13 @@ import { getAuthVendorBinding } from "./auth/auth-vendors.js";
 import { getUsageInfo } from "./ai-gateway-billing/limits/usage-checker.js";
 import { listConnectedAccounts, selectAccount } from "./ai-gateway-billing/cloudflare/connection-service.js";
 import { PendingLogin, LoginConnectCallbackImpl } from "./auth/login-flow.js";
+import { PendingCodexLogin } from "./codex-login.js";
+import { CODEX_DEVICE_VERIFICATION_URI } from "./codex-oauth.js";
+import { fetchCodexModels } from "./codex-catalog.js";
 import { deploymentOutputForBlueprint, listFormatOffers, readAdminConfig } from "./admin-config.js";
 
 // Re-export the optional-feature Durable Objects + entrypoints so they can be bound in wrangler.
-export { PendingLogin, LoginConnectCallbackImpl };
+export { PendingLogin, LoginConnectCallbackImpl, PendingCodexLogin };
 import { GatekeeperUiFrame } from "@gadgets/workshop-shared/gatekeeper";
 import { LanguageModelGatekeeper } from "./ai-models";
 import { getAiGatewayConfig } from "./ai-gateway.js";
@@ -142,6 +145,38 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
   }
   getQuickModel(): Promise<null | string> {
     return this.#user.getQuickModel();
+  }
+
+  // ===== ChatGPT Plus/Pro subscription ====================================================
+
+  async startCodexLogin(): Promise<CodexLoginStart> {
+    // Same rendezvous shape as startGatekeeperLogin: the DO id stays server-side and the client
+    // gets a capability instead.
+    const pendingId = this.ctx.exports.PendingCodexLogin.newUniqueId();
+    const pending = this.ctx.exports.PendingCodexLogin.get(pendingId);
+    const device = await pending.begin();
+    return {
+      userCode: device.userCode,
+      verificationUri: CODEX_DEVICE_VERIFICATION_URI,
+      expiresAt: device.expiresAt,
+      attempt: new CodexLoginAttemptImpl(pending, this.#user),
+    };
+  }
+
+  getCodexStatus(): Promise<CodexStatus> {
+    return this.#user.getCodexStatus();
+  }
+
+  listCodexModels(): Promise<CodexModelOption[]> {
+    return this.#user.listCodexModels();
+  }
+
+  refreshCodexModels(): Promise<CodexModelOption[]> {
+    return this.#user.refreshCodexModels();
+  }
+
+  disconnectCodex(): Promise<void> {
+    return this.#user.disconnectCodex();
   }
 
   getPreferredModel(): Promise<string | null> {
@@ -628,6 +663,41 @@ class LoginAttemptImpl extends RpcTarget implements LoginAttempt {
 
   async wait(): Promise<string> {
     return await this.pending.awaitResult();
+  }
+}
+
+// Returned by startCodexLogin(). Like LoginAttemptImpl, the client holds this capability rather
+// than the attempt's id.
+//
+// This class is also the trust boundary for the credential: PendingCodexLogin hands back the
+// OAuth tokens, and they are written straight to the user's own DO here, on the backend. Only a
+// state flag crosses the RPC boundary. Never widen `wait()`'s return type to include the
+// credential or the catalog response.
+@validateRpc()
+class CodexLoginAttemptImpl extends RpcTarget implements CodexLoginAttempt {
+  constructor(
+      private pending: DurableObjectStub<PendingCodexLogin>,
+      private user: DurableObjectStub<UserDurableObject>) {
+    super();
+  }
+
+  async wait(): Promise<{ state: "complete" } | { state: "failed"; message: string }> {
+    const outcome = await this.pending.awaitResult();
+    if (outcome.state === "failed") return outcome;
+
+    // Signed in. Fetch the account's catalog and store both together, so a connected account is
+    // never left without models.
+    try {
+      const models = await fetchCodexModels(outcome.credential);
+      await this.user.saveCodexCredential(outcome.credential, models);
+    } catch (error) {
+      return {
+        state: "failed",
+        message: `Signed in, but could not load your models: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    return { state: "complete" };
   }
 }
 

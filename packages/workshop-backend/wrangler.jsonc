@@ -56,6 +56,12 @@
       // login back to the waiting browser.
       "tag": "v2",
       "new_sqlite_classes": [ "PendingLogin" ]
+    },
+    {
+      // Connecting a ChatGPT Plus/Pro account: a short-lived PendingCodexLogin DO runs the
+      // device-code poll, which can outlast a single request.
+      "tag": "v3",
+      "new_sqlite_classes": [ "PendingCodexLogin" ]
     }
   ],
 

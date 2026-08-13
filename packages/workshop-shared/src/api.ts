@@ -353,6 +353,24 @@ export interface AuthenticatedApi extends RpcTarget {
   // are available. The frontend uses this to adjust the model management UI.
   getAiConfig(): Promise<AiGatewayInfo>;
 
+  // Begin connecting a ChatGPT Plus/Pro account. Returns the code the user must enter in their
+  // browser, plus a capability to await the result. No credential is ever returned to the
+  // client -- it is written to the user's own storage by the backend.
+  startCodexLogin(): Promise<CodexLoginStart>;
+
+  // Whether a ChatGPT account is connected, and whether its credential still works.
+  getCodexStatus(): Promise<CodexStatus>;
+
+  // The models the connected ChatGPT account can reach. Empty when not connected.
+  listCodexModels(): Promise<CodexModelOption[]>;
+
+  // Re-fetch the ChatGPT model catalog. Called when the picker opens so the list stays current;
+  // returns the stored list unchanged if the request fails.
+  refreshCodexModels(): Promise<CodexModelOption[]>;
+
+  // Forget the connected ChatGPT account and remove its models.
+  disconnectCodex(): Promise<void>;
+
   // Resolve UI feature flags for the authenticated user.
   getUiFeatureFlags(): Promise<UiFeatureFlags>;
 
@@ -953,6 +971,45 @@ export type AiGatewayInfo = {
   enabledProviders: AiModelProvider[];
 } | {
   enabled: false;
+};
+
+// ===== ChatGPT Plus/Pro subscription connection ============================================
+// See plans/codex-subscription-provider.md. Nothing here carries a credential: the OAuth tokens
+// live on the user's Durable Object and never cross this boundary.
+
+// One model the connected ChatGPT account can reach, as reported by that account's own catalog.
+export type CodexModelOption = {
+  slug: string;
+  displayName: string;
+  // Already reduced to the portion the client is expected to fill, so it can be used directly
+  // as a compaction budget.
+  contextWindow: number;
+};
+
+export type CodexStatus = {
+  connected: boolean;
+  // e.g. "pro" or "plus", when the token declares one.
+  plan?: string;
+  // The stored credential has lapsed; the user must reconnect before these models work again.
+  expired?: boolean;
+};
+
+// Capability wrapping one in-flight sign-in attempt. Obtained from `startCodexLogin()`; the
+// client never learns the attempt's id. Disposing the stub abandons the attempt.
+export interface CodexLoginAttempt extends RpcTarget {
+  // Blocks until the user approves the code, the code expires, or the attempt fails. On success
+  // the credential has already been stored server-side by the time this resolves.
+  wait(): Promise<{ state: "complete" } | { state: "failed"; message: string }>;
+}
+
+// Returned by `startCodexLogin()`: what to show the user, plus how to await the outcome.
+export type CodexLoginStart = {
+  // The short code the user types at `verificationUri`.
+  userCode: string;
+  verificationUri: string;
+  // Epoch millis after which the code stops working.
+  expiresAt: number;
+  attempt: CodexLoginAttempt;
 };
 
 // Configuration specifying how to connect to an AI model provider.

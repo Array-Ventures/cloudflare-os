@@ -13,7 +13,7 @@ import { isReservedBlueprintKey, readBlueprintKvRecord } from "./blueprint-archi
 import { filterEnabledResources, isResourceDisabled, readAdminConfig } from "./admin-config.js";
 import { buildGatekeeperVendorMap } from "./auth/auth-vendors.js";
 import { refreshCodexCredential, type CodexCredential } from "./codex-oauth.js";
-import type { CodexModelInfo } from "./codex-catalog.js";
+import { fetchCodexModels, type CodexModelInfo } from "./codex-catalog.js";
 
 const logger = createWorkshopLogger("workshop.user");
 
@@ -611,6 +611,31 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     return this.storage.codex.get()?.models ?? [];
   }
 
+  /**
+   * Re-fetch the catalog, called when the model picker opens so a long-connected account does
+   * not keep offering a stale list. Falls back to the stored list on failure: a transient
+   * network error should not empty the user's model picker.
+   */
+  async refreshCodexModels(): Promise<CodexModelInfo[]> {
+    let connection = this.storage.codex.get();
+    if (!connection) return [];
+    try {
+      let credential = await this.#resolveCodexCredential();
+      let models = await fetchCodexModels(credential);
+      // Re-read: #resolveCodexCredential may have rotated the credential we captured above.
+      let current = this.storage.codex.get();
+      if (current) {
+        this.storage.codex.put({ ...current, models, modelsFetchedAt: Date.now() });
+      }
+      return models;
+    } catch (error) {
+      logger.info("codex model refresh failed; serving stored catalog", {
+        event: "codex.models.refresh.failed", error,
+      });
+      return this.storage.codex.get()?.models ?? [];
+    }
+  }
+
   async disconnectCodex(): Promise<void> {
     this.storage.codex.put(null);
     // Drop the user's codex model entries too, so the picker stops offering models that can no
@@ -643,7 +668,8 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       // prompts a reconnect, instead of every turn failing the same way forever.
       if (String(error).includes("invalid_grant")) {
         this.storage.codex.put(null);
-        throw new Error("ChatGPT sign-in expired. Reconnect your ChatGPT account.");
+        throw new Error("ChatGPT sign-in expired. Reconnect your ChatGPT account.",
+            { cause: error });
       }
       throw error;
     }
