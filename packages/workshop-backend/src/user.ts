@@ -12,8 +12,21 @@ import type { AdminSettings } from "./admin-settings.js";
 import { isReservedBlueprintKey, readBlueprintKvRecord } from "./blueprint-archive.js";
 import { filterEnabledResources, isResourceDisabled, readAdminConfig } from "./admin-config.js";
 import { buildGatekeeperVendorMap } from "./auth/auth-vendors.js";
+import { refreshCodexCredential, type CodexCredential } from "./codex-oauth.js";
+import type { CodexModelInfo } from "./codex-catalog.js";
 
 const logger = createWorkshopLogger("workshop.user");
+
+/**
+ * Refresh a ChatGPT access token this far ahead of expiry. Observed lifetime is ten days, so
+ * this is generous on purpose: the point is only that a turn never begins with a token that
+ * could lapse mid-flight.
+ */
+export const CODEX_REFRESH_MARGIN_MS = 60 * 60 * 1000;
+
+export function codexNeedsRefresh(credential: CodexCredential, now = Date.now()): boolean {
+  return credential.expires - now < CODEX_REFRESH_MARGIN_MS;
+}
 
 // How many workspaces one Outputs catch-up pass examines, bounding the Durable Objects a single
 // listOutputs() call wakes and how long it waits. The client calls again until catch-up is done.
@@ -71,6 +84,19 @@ export type UserChatContext = {
   profile: AiChatAuthorInfo;
   aiModel?: UserAiModelRecord;
   quickModel?: AiModelConfig;
+}
+
+/**
+ * A connected ChatGPT Plus/Pro account: the rotating OAuth credential plus the model catalog
+ * fetched from that account. Secret -- it never crosses the RPC boundary to the client. The
+ * stored AiModelConfig for a codex model carries no usable token; the live one is minted in
+ * getChatContext(). See plans/codex-subscription-provider.md.
+ */
+export type CodexConnection = {
+  credential: CodexCredential;
+  models: CodexModelInfo[];
+  /** Epoch millis of the last successful catalog fetch. */
+  modelsFetchedAt: number;
 }
 
 type LoginSessionRecord = {
@@ -210,6 +236,10 @@ function makeUserStorage(storage: DurableObjectStorage) {
       // Stores the current UTC day and the calls made that day; a stale `day` implicitly resets the
       // count. Folds the former standalone RateLimitDO into the user object.
       dailyLlmCount: <{ day: string; count: number } | null>null,
+
+      // Connected ChatGPT Plus/Pro account: OAuth credential plus the model catalog fetched
+      // from it. null until the user connects one. Never leaves the backend.
+      codex: <CodexConnection | null>null,
 
       // `passwordHash` value as passed to `login()`, but with an extra round of SHA-256 applied.
       //
@@ -555,6 +585,87 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     this.storage.aiModels.delete(id);
   }
 
+  // ===== ChatGPT Plus/Pro subscription =====================================================
+  // See plans/codex-subscription-provider.md. The credential rotates; the stored model configs
+  // never hold a usable token.
+
+  /** Record a freshly completed sign-in, together with that account's model catalog. */
+  async saveCodexCredential(credential: CodexCredential, models: CodexModelInfo[])
+      : Promise<void> {
+    this.storage.codex.put({ credential, models, modelsFetchedAt: Date.now() });
+  }
+
+  /** Non-secret view of the connection, safe to hand to the client. */
+  async getCodexStatus(): Promise<{ connected: boolean; plan?: string; expired?: boolean }> {
+    let connection = this.storage.codex.get();
+    if (!connection) return { connected: false };
+    return {
+      connected: true,
+      plan: connection.credential.plan,
+      expired: connection.credential.expires <= Date.now(),
+    };
+  }
+
+  /** The models this account can reach, for the picker. Empty when not connected. */
+  async listCodexModels(): Promise<CodexModelInfo[]> {
+    return this.storage.codex.get()?.models ?? [];
+  }
+
+  async disconnectCodex(): Promise<void> {
+    this.storage.codex.put(null);
+    // Drop the user's codex model entries too, so the picker stops offering models that can no
+    // longer be reached.
+    for (let model of this.storage.aiModels.list()) {
+      if (model.config.provider === "openai-codex") {
+        this.storage.aiModels.delete(model.profile.id);
+      }
+    }
+  }
+
+  /**
+   * Return a usable access token, refreshing first if it is near expiry.
+   *
+   * A refresh rotates the refresh token and invalidates the previous one, so the write must
+   * land before the token is handed out. A Durable Object runs single-threaded, so this method
+   * is already the critical section that rotation requires -- do not make it concurrent, and do
+   * not move the refresh outside it.
+   */
+  async #resolveCodexCredential(): Promise<CodexCredential> {
+    let connection = this.storage.codex.get();
+    if (!connection) throw new Error("No ChatGPT account is connected.");
+    if (!codexNeedsRefresh(connection.credential)) return connection.credential;
+
+    let refreshed: CodexCredential;
+    try {
+      refreshed = await refreshCodexCredential(connection.credential.refresh);
+    } catch (error) {
+      // invalid_grant means the refresh token is spent and unrecoverable. Clear it so the UI
+      // prompts a reconnect, instead of every turn failing the same way forever.
+      if (String(error).includes("invalid_grant")) {
+        this.storage.codex.put(null);
+        throw new Error("ChatGPT sign-in expired. Reconnect your ChatGPT account.");
+      }
+      throw error;
+    }
+    this.storage.codex.put({ ...connection, credential: refreshed });
+    return refreshed;
+  }
+
+  /**
+   * Fill in the parts of a codex model config that are only knowable here: a live access token
+   * and the account's own context window. Everything downstream -- getModel, getModelDirect,
+   * pi -- then sees an ordinary config and needs no knowledge of subscriptions.
+   */
+  async #applyCodexCredential(config: AiModelConfig): Promise<AiModelConfig> {
+    let credential = await this.#resolveCodexCredential();
+    let stored = this.storage.codex.get()?.models?.find(model => model.slug === config.model);
+    return {
+      ...config,
+      apiToken: credential.access,
+      contextWindow: stored?.contextWindow ?? config.contextWindow,
+    };
+  }
+
   async setQuickModel(id: string | null): Promise<void> {
     this.storage.quickModel.put(id);
   }
@@ -699,6 +810,19 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
           result.quickModel = quickModel.config;
         }
       }
+    }
+
+    // Codex configs are stored without a usable secret. This is the last point that runs on the
+    // user's own DO -- and therefore the only place that can reach the rotating credential -- so
+    // the live access token and the account's real context window are filled in here.
+    if (result.aiModel?.config.provider === "openai-codex") {
+      result.aiModel = {
+        ...result.aiModel,
+        config: await this.#applyCodexCredential(result.aiModel.config),
+      };
+    }
+    if (result.quickModel?.provider === "openai-codex") {
+      result.quickModel = await this.#applyCodexCredential(result.quickModel);
     }
     return result;
   }
