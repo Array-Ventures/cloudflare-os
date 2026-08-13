@@ -431,3 +431,53 @@ describe("PDF attachment bridging", () => {
     }));
   }, 15000);
 });
+
+describe("openai-codex provider", () => {
+  // apiToken carries a short-lived OAuth access token minted by the user DO, not an API key.
+  const CODEX_CONFIG: AiModelConfig = {
+    provider: "openai-codex",
+    model: "gpt-5.6-sol",
+    apiToken: "codex-access-token",
+    contextWindow: 258400,
+  };
+
+  it("uses the codex responses API and backend base URL", () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), CODEX_CONFIG, INITIATOR);
+    expect(handle.model.api).toBe("openai-codex-responses");
+    expect(handle.model.baseUrl).toBe("https://chatgpt.com/backend-api");
+    expect(handle.model.id).toBe("gpt-5.6-sol");
+  });
+
+  it("stays on the direct path even when a platform gateway is configured", () => {
+    const handle = getModel(env(), CODEX_CONFIG, INITIATOR);
+    expect(handle.model.baseUrl).toBe("https://chatgpt.com/backend-api");
+    expect(handle.aiGatewayLogRoute).toBeUndefined();
+  });
+
+  it("stays on the direct path even when the user has connected Cloudflare billing", () => {
+    // Without the guard this would take getModelViaUserGateway -> gatewayNativeModel, which
+    // has no openai-codex case and throws at inference time.
+    const handle = getModel(env(), CODEX_CONFIG, INITIATOR, {
+      userGateway: { accountId: "user-account", apiKey: "user-token" },
+    });
+    expect(handle.model.baseUrl).toBe("https://chatgpt.com/backend-api");
+    expect(handle.aiGatewayLogRoute).toBeUndefined();
+  });
+
+  it("prefers the config's context window over the 128k fallback", () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), CODEX_CONFIG, INITIATOR);
+    expect(handle.model.contextWindow).toBe(258400);
+  });
+
+  it("falls back to the default window when the config carries none", () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), {
+      provider: "openai-codex", model: "gpt-5.6-sol", apiToken: "t",
+    }, INITIATOR);
+    expect(handle.model.contextWindow).toBe(128_000);
+  });
+
+  it("reports zero cost -- a subscription has no per-token price", () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), CODEX_CONFIG, INITIATOR);
+    expect(handle.model.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  });
+});

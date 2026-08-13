@@ -135,15 +135,18 @@ function catalogModel(provider: AiModelConfig["provider"], modelId: string): Mod
   }
 }
 
-// Token limits for a synthesized model. SUGGESTED_MODELS remains authoritative (compaction
+// Token limits for a synthesized model. A limit carried on the config wins: it was resolved
+// per-account when the config was assembled (see UserDurableObject.getChatContext) and is more
+// current than any static table. Otherwise SUGGESTED_MODELS remains authoritative (compaction
 // budgets in agent-compaction.ts are computed from it and must not change); pi's catalog fills
 // gaps for models we don't list, and unknown models get conservative defaults.
 function modelTokenWindow(config: AiModelConfig, catalog: Model<Api> | undefined)
     : { contextWindow: number, maxTokens: number } {
   const suggested = SUGGESTED_MODELS[config.provider]?.[config.model];
   return {
-    contextWindow: suggested?.contextWindow ?? catalog?.contextWindow ?? 128_000,
-    maxTokens: suggested?.outputLimit ??
+    contextWindow:
+        config.contextWindow ?? suggested?.contextWindow ?? catalog?.contextWindow ?? 128_000,
+    maxTokens: config.maxTokens ?? suggested?.outputLimit ??
         (config.provider === "cloudflare" ? WORKERS_AI_OUTPUT_LIMIT : undefined) ??
         catalog?.maxTokens ?? 4096,
   };
@@ -349,6 +352,15 @@ function makeHandle(args: HandleArgs): ModelHandle {
 export function getModel(env: Cloudflare.Env, config: AiModelConfig,
                          initiator: AiChatAuthorInfo,
                          options: ModelRoutingOptions = {}): ModelHandle {
+  // Subscription auth is bound to chatgpt.com/backend-api and has no per-token price, so it can
+  // be neither gateway-routed nor billed through a Cloudflare account. Both gateway paths below
+  // would fall through gatewayNativeModel's switch and throw at inference time, so this check
+  // must stay above them -- including above the userGateway branch, which is honored even when
+  // no platform gateway is configured.
+  if (config.provider === "openai-codex") {
+    return getModelDirect(config, options.sessionAffinity);
+  }
+
   // BYOK: a connected user's own Cloudflare account pays for everything (all providers, including
   // Workers AI), routed through the user's own AI Gateway with unified billing. Honored regardless
   // of whether a platform AI Gateway is configured, so connected users are always billed correctly.

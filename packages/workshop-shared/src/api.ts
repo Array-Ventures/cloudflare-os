@@ -974,6 +974,13 @@ export type AiModelConfig = {
   // useful in order to use AI proxy products like Cloudflare's AI gateway, or even to use an
   // alternative provider that provides a compatible API.
   apiUrl?: string;
+
+  // Token limits resolved when the config is assembled, rather than from a static table. Set
+  // for providers whose limits are per-account and fetched live -- currently "openai-codex",
+  // whose windows come from the user's own /codex/models response. When absent,
+  // modelTokenWindow falls back to SUGGESTED_MODELS and pi's catalog exactly as before.
+  contextWindow?: number;
+  maxTokens?: number;
 };
 
 // Workers AI adds the response cap to the prompt and rejects a request whose total exceeds the
