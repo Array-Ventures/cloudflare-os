@@ -1356,6 +1356,15 @@ presentation while pi sends conventional top-level tools. Expected: tools are ca
 If quality is visibly poor, retry with `gpt-5.5` (`tool_mode: null`) and record the comparison;
 that decides whether the default model should change.
 
+- [ ] **Step 5b: Approve slowly**
+
+Start a connect, then wait 2-3 minutes before entering the code. This is the path that departs
+from the `PendingLogin` precedent it was modelled on: that DO's blocking wait lasts seconds,
+this one holds the client RPC and the DO's in-memory outcome open for up to fifteen minutes. If
+the connection drops after approval but before `wait()` resolves, the DO is evicted and the
+approval is wasted. Expected: it still completes. If it does not, the recovery is "try again
+with a new code" — acceptable for v1, but note it rather than redesigning toward alarms.
+
 - [ ] **Step 6: Force a refresh**
 
 Temporarily set `CODEX_REFRESH_MARGIN_MS` to a value larger than the token's remaining life so
